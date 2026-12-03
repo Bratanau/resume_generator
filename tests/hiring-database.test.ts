@@ -21,6 +21,7 @@ test('persists hiring vacancies and applications across database reopen', async 
     requiredCriteria: ['Знание ROS2'],
     preferredCriteria: [],
     createdAt: '2026-11-07T10:00:00.000Z',
+    acceptingApplications: true,
   };
   const application: HiringApplication = {
     id: 'application-1',
@@ -38,6 +39,9 @@ test('persists hiring vacancies and applications across database reopen', async 
     explanation: 'Подтверждён минимальный стаж.',
     evidence: [{ criterion: 'Опыт от 5 лет', status: 'confirmed', evidence: '7 лет опыта' }],
     submittedAt: '2026-11-07T10:05:00.000Z',
+    consentAt: '2026-11-07T10:00:00.000Z',
+    analysisStatus: 'ready',
+    reviewedAt: '2026-11-07T11:00:00.000Z',
     durationSeconds: 300,
   };
 
@@ -89,9 +93,13 @@ test('adds candidate profile fields to an existing SQLite database without losin
     assert.equal(applications.length, 1);
     assert.equal(applications[0].candidateName, 'Старый кандидат');
     assert.equal(applications[0].resumeText, '');
+    assert.equal(applications[0].decision, 'advance');
+    assert.equal(applications[0].reviewedAt, '');
+    assert.equal(applications[0].analysisStatus, 'manual_review');
     assert.deepEqual(applications[0].profileLinks, []);
     assert.equal(migrated.getVacancy('old-vacancy')?.companyWebsite, '');
     assert.equal(migrated.getVacancy('old-vacancy')?.location, '');
+    assert.equal(migrated.getVacancy('old-vacancy')?.acceptingApplications, true);
     migrated.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });

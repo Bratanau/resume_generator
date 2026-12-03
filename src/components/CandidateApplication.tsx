@@ -1,0 +1,269 @@
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, CheckCircle2, FileText, LockKeyhole, MessageCircle, RefreshCw, ShieldCheck, Upload, X } from 'lucide-react';
+import type { CandidateReceipt, HiringVacancy } from '../../hiring-types.ts';
+import { hiringRequest, HttpError, type CandidateState, type PublicDraft, type Session } from '../hiring-client.ts';
+import { Brand, errorMessage, Feedback, Loading } from './HiringCommon.tsx';
+
+type ResumeFile = { name: string; base64?: string; text?: string };
+
+function readPdf(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result.split(',', 2)[1]) : reject();
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function savedToken(key: string): string {
+  try { return window.sessionStorage.getItem(key) ?? ''; } catch { return ''; }
+}
+
+function rememberToken(key: string, value: string) {
+  try {
+    if (value) window.sessionStorage.setItem(key, value);
+    else window.sessionStorage.removeItem(key);
+  } catch {
+    // The form still works when browser storage is disabled.
+  }
+}
+
+export function CandidateApplication({ vacancyId, session }: { vacancyId: string; session: Session }) {
+  const storageKey = 'cvision.application.' + vacancyId;
+  const [vacancy, setVacancy] = useState<HiringVacancy | null>(null);
+  const [draft, setDraft] = useState<PublicDraft | null>(null);
+  const [receipt, setReceipt] = useState<CandidateReceipt | null>(null);
+  const [token, setToken] = useState(() => savedToken(storageKey));
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [resumeText, setResumeText] = useState('');
+  const [file, setFile] = useState<ResumeFile | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [index, setIndex] = useState(0);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [fileBusy, setFileBusy] = useState(false);
+  const [updateNote, setUpdateNote] = useState('');
+  const step = receipt ? 3 : draft ? 2 : 1;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = async () => {
+      try {
+        if (!vacancyId) throw new Error('Откройте ссылку на вакансию, которую прислал работодатель.');
+        const response = await hiringRequest<{ vacancy: HiringVacancy }>('/public/vacancies/' + encodeURIComponent(vacancyId), { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setVacancy(response.vacancy);
+        const stored = savedToken(storageKey);
+        if (!stored) return;
+        try {
+          const state = await hiringRequest<CandidateState>('/draft', { token: stored, signal: controller.signal });
+          if (controller.signal.aborted) return;
+          if (state.receipt) {
+            setReceipt(state.receipt);
+          } else {
+            setDraft(state.draft);
+            const firstBlank = state.draft.answers.findIndex(answer => !answer);
+            setIndex(firstBlank < 0 ? Math.max(0, state.draft.answers.length - 1) : firstBlank);
+          }
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          if (error instanceof HttpError && error.status === 404) {
+            rememberToken(storageKey, '');
+            setToken('');
+          }
+          throw error;
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) setError(errorMessage(error));
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [storageKey, vacancyId]);
+
+  async function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+    const selected = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!selected) return;
+    if (selected.size > 15 * 1024 * 1024) {
+      setError('Размер файла должен быть до 15 МБ.');
+      return;
+    }
+    const extension = selected.name.split('.').at(-1)?.toLowerCase();
+    if (extension !== 'pdf' && extension !== 'txt') {
+      setError('Выберите PDF, TXT или вставьте текст резюме.');
+      return;
+    }
+    setError('');
+    setFileBusy(true);
+    try {
+      if (extension === 'pdf') setFile({ name: selected.name, base64: await readPdf(selected) });
+      else setFile({ name: selected.name, text: (await selected.slice(0, 72_000).text()).slice(0, 18_000) });
+    } catch {
+      setError('Не удалось прочитать файл. Попробуйте выбрать его ещё раз.');
+    } finally {
+      setFileBusy(false);
+    }
+  }
+
+  async function analyze(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!file && !resumeText.trim()) {
+      setError('Прикрепите резюме или вставьте его текст.');
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      const result = await hiringRequest<{ draft: PublicDraft; token: string }>('/analyze', {
+        method: 'POST',
+        body: { vacancyId, candidateName: name, email, consent, resumeText: [resumeText, file?.text].filter(Boolean).join('\n\n'), pdfBase64: file?.base64 },
+      });
+      setToken(result.token);
+      rememberToken(storageKey, result.token);
+      setDraft(result.draft);
+      setResumeText('');
+      setFile(null);
+      setIndex(0);
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function answer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft) return;
+    const answers = draft.answers.map(value => value.trim());
+    if (answers.length && !answers[index]) {
+      setError('Напишите ответ. Если подходящего опыта пока нет, укажите это.');
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      if (index < answers.length - 1) {
+        await hiringRequest('/draft', { method: 'PATCH', token, body: { answers } });
+        setIndex(index + 1);
+      } else {
+        const { receipt } = await hiringRequest<{ receipt: CandidateReceipt }>('/submit', { method: 'POST', token, body: { answers } });
+        setReceipt(receipt);
+        setDraft(null);
+      }
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refreshReceipt() {
+    setError('');
+    setUpdateNote('');
+    setBusy(true);
+    try {
+      const state = await hiringRequest<CandidateState>('/draft', { token });
+      if (!state.receipt) throw new Error('Не удалось загрузить статус отклика.');
+      setReceipt(state.receipt);
+      setUpdateNote('Статус обновлён.');
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startOver() {
+    rememberToken(storageKey, '');
+    setToken('');
+    setDraft(null);
+    setError('');
+    setIndex(0);
+  }
+
+  return <div className="candidate-shell">
+    <header className="candidate-header"><Brand /><a className="return-hr" href="/">Для работодателя <ArrowUpRight size={13} /></a></header>
+    <main className="candidate-main">
+      {loading ? <Loading label="Загружаем вакансию…" /> : !vacancy ? <section className="unavailable-card"><h1>Вакансия недоступна</h1><p>{error}</p></section> : <>
+        <div className="job-intro">
+          <span className="job-company"><i /> {vacancy.companyWebsite ? <a href={vacancy.companyWebsite} target="_blank" rel="noreferrer">{vacancy.companyName} <ArrowUpRight size={12} /></a> : vacancy.companyName}</span>
+          <h1>{vacancy.title}</h1><p>{vacancy.description}</p>
+          <div className="job-vacancy-meta">{[vacancy.location, vacancy.employmentType, vacancy.salaryRange].filter(Boolean).map((value, position) => <span key={position}>{value}</span>)}</div>
+          <div className="public-criteria"><span>ЧТО ВАЖНО ДЛЯ ЭТОЙ РОЛИ</span><div>{vacancy.requiredCriteria.map(criterion => <span key={criterion}><Check size={12} />{criterion}</span>)}</div>
+            {!!vacancy.preferredCriteria.length && <p><strong>Будет плюсом</strong> · {vacancy.preferredCriteria.join(' · ')}</p>}
+          </div>
+        </div>
+        {session.demoMode && <p className="workspace-demo">Демонстрационная вакансия · используйте вымышленные данные</p>}
+        {!vacancy.acceptingApplications && !receipt ? <section className="candidate-card">
+          <div className="card-title"><h2>Приём откликов завершён</h2><p>Работодатель закрыл приём по этой вакансии.</p></div>
+        </section> : <>
+          <div className="candidate-progress" aria-label="Этапы отклика">
+            {['Резюме', 'Уточнения', 'Отклик'].map((label, position) => <div key={label} className={`progress-step ${step >= position + 1 ? 'progress-active' : ''} ${step === position + 1 ? 'progress-current' : ''}`} aria-current={step === position + 1 ? 'step' : undefined}><span>{step > position + 1 ? <Check size={13} /> : position + 1}</span><small>{label}</small></div>)}
+          </div>
+          {receipt ? <section className="candidate-card result-card">
+            <div className="result-symbol">{receipt.decision === 'reject' ? <MessageCircle size={26} /> : <CheckCircle2 size={26} />}</div>
+            <div className="card-title">
+              <h2>{receipt.decision === 'advance' ? 'Приглашение на следующий этап' : receipt.decision === 'reject' ? 'Отбор завершён' : 'Отклик отправлен'}</h2>
+              <p>{receipt.decision ? receipt.explanation : 'Резюме и ответы доступны работодателю. Когда HR примет решение, оно появится на этой странице.'}</p>
+            </div>
+            <Feedback error={error} />
+            <button type="button" className="button button-outline" onClick={() => void refreshReceipt()} disabled={busy}><RefreshCw className={busy ? 'spin' : ''} size={15} /> Обновить статус</button>
+            {updateNote && <p className="receipt-notice" role="status">{updateNote}</p>}
+          </section> : draft ? <form className="candidate-card questions-card" onSubmit={answer}>
+            <div className="card-title">
+              <span className="step-kicker">{draft.candidateName}</span>
+              <h2>{draft.answers.length ? 'Расскажите о своём опыте' : 'Проверьте перед отправкой'}</h2>
+              <p>{draft.analysis.assisted
+                ? draft.analysis.summary || 'Ответы помогут работодателю оценить опыт по требованиям вакансии.'
+                : 'Доступны стандартные вопросы по требованиям вакансии. Ответы прочитает работодатель.'}</p>
+            </div>
+            {draft.answers.length ? <div className="chat-thread">
+              {draft.analysis.questions.slice(0, index).map((question, position) => <div className="chat-turn" key={position}>
+                <div className="chat-question"><p>{question}</p></div><div className="chat-answer"><p>{draft.answers[position]}</p></div>
+              </div>)}
+              <div className="chat-question current-question"><span>ВОПРОС {index + 1} ИЗ {draft.answers.length}</span><p>{draft.analysis.questions[index]}</p></div>
+              <label className="question-input">Ваш ответ<textarea required maxLength={2000} rows={4} value={draft.answers[index]} onChange={event => {
+                const value = event.target.value;
+                setDraft(current => current && ({ ...current, answers: current.answers.map((answer, position) => position === index ? value : answer) }));
+              }} /></label>
+            </div> : <div className="no-questions"><CheckCircle2 size={18} /> Резюме готово к отправке работодателю.</div>}
+            <Feedback error={error} />
+            <div className="question-footer">
+              <button type="button" className="text-button" disabled={busy} onClick={() => index ? setIndex(index - 1) : startOver()}><ArrowLeft size={15} />{index ? 'Предыдущий вопрос' : 'Начать заново'}</button>
+              <button type="submit" className="button button-primary candidate-submit" disabled={busy}>{busy ? 'Сохраняем…' : index < draft.answers.length - 1 ? 'Далее' : 'Отправить отклик'} <ArrowRight size={15} /></button>
+            </div>
+          </form> : <form className="candidate-card" onSubmit={analyze}>
+            <div className="card-title"><h2>Откликнуться на вакансию</h2><p>Загрузите резюме и при необходимости уточните опыт по требованиям.</p></div>
+            <div className="field-pair">
+              <label>Имя и фамилия<input required maxLength={100} value={name} onChange={event => setName(event.target.value)} autoComplete="name" /></label>
+              <label>Почта для связи<input required maxLength={200} type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" /></label>
+            </div>
+            <div className="resume-upload-section">
+              <label className="upload-zone"><input type="file" accept=".pdf,.txt,application/pdf,text/plain" disabled={fileBusy || busy} onChange={event => void chooseFile(event)} /><span className="upload-icon"><Upload size={19} /></span><strong>{fileBusy ? 'Читаем файл…' : file ? 'Заменить файл' : 'Выбрать резюме'}</strong><span>Текстовый PDF или TXT · до 15 МБ</span></label>
+              {file && <div className="selected-file"><FileText size={16} /><span>{file.name}</span><button type="button" onClick={() => setFile(null)} aria-label="Убрать файл" disabled={busy}><X size={15} /></button></div>}
+              <label className="paste-resume">Или вставьте текст резюме<textarea maxLength={18_000} rows={4} value={resumeText} onChange={event => setResumeText(event.target.value)} /></label>
+            </div>
+            <label className="consent-row">
+              <input type="checkbox" required checked={consent} onChange={event => setConsent(event.target.checked)} />
+              <span className="custom-checkbox"><Check size={11} /></span>
+              <span>Согласен на обработку отклика и передачу материалов работодателю. {session.demoMode ? 'В демонстрации данные обрабатываются локально.' : 'Для разбора резюме и ответы могут передаваться сервису YandexGPT.'}</span>
+            </label>
+            <Feedback error={error} />
+            <button type="submit" className="button button-primary candidate-submit" disabled={busy || fileBusy}>{busy ? 'Готовим вопросы…' : 'Продолжить'} <ArrowRight size={15} /></button>
+            <p className="candidate-privacy"><ShieldCheck size={15} /> Решение принимает работодатель.</p>
+          </form>}
+        </>}
+        <footer className="candidate-footer">
+          <details className="privacy-disclosure"><summary><LockKeyhole size={13} /> Как обрабатываются данные</summary>
+            <p>Черновик хранится до 24 часов, отправленный отклик — {session.retentionDays} дней. Работодатель получает контакт, текст резюме и ответы. Для просмотра статуса вернитесь к ссылке в той же вкладке браузера.</p>
+          </details>
+        </footer>
+      </>}
+    </main>
+  </div>;
+}

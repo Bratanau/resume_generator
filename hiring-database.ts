@@ -1,105 +1,84 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import initSqlJs, { type Database as SqlDatabase } from 'sql.js';
-import type { CandidateLink } from './candidate-profile.ts';
+import initSqlJs, { type Database as SqlDatabase, type SqlJsStatic } from 'sql.js';
+import type { AnalysisStatus, CandidateDraft, DraftPayload, HiringApplication, HiringDecision, HiringEvidence, HiringVacancy } from './hiring-types.ts';
+
+export type { HiringApplication, HiringVacancy } from './hiring-types.ts';
 
 const require = createRequire(import.meta.url);
+type Params = (string | number | null)[];
+type Row = Record<string, unknown>;
 
-export type HiringVacancy = {
-  id: string;
-  title: string;
-  companyName: string;
-  companyWebsite: string;
-  description: string;
-  location: string;
-  employmentType: string;
-  salaryRange: string;
-  requiredCriteria: string[];
-  preferredCriteria: string[];
-  createdAt: string;
-};
+const applicationSchema = `
+  CREATE TABLE applications (
+    id TEXT PRIMARY KEY,
+    vacancy_id TEXT NOT NULL REFERENCES vacancies(id),
+    candidate_name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    questions_json TEXT NOT NULL,
+    answers_json TEXT NOT NULL,
+    decision TEXT CHECK (decision IN ('advance', 'reject')),
+    explanation TEXT NOT NULL,
+    evidence_json TEXT NOT NULL,
+    submitted_at TEXT NOT NULL,
+    duration_seconds INTEGER NOT NULL,
+    candidate_role TEXT NOT NULL DEFAULT '',
+    profile_summary TEXT NOT NULL DEFAULT '',
+    resume_text TEXT NOT NULL DEFAULT '',
+    profile_links_json TEXT NOT NULL DEFAULT '[]',
+    profile_photo TEXT NOT NULL DEFAULT '',
+    analysis_status TEXT NOT NULL DEFAULT 'manual_review',
+    reviewed_at TEXT NOT NULL DEFAULT '',
+    consent_at TEXT NOT NULL DEFAULT ''
+  );
+`;
 
-export type HiringEvidence = {
-  criterion: string;
-  status: 'confirmed' | 'not_confirmed';
-  evidence: string;
-};
-
-export type HiringApplication = {
-  id: string;
-  vacancyId: string;
-  candidateName: string;
-  email: string;
-  candidateRole: string;
-  profileSummary: string;
-  resumeText: string;
-  profileLinks: CandidateLink[];
-  profilePhoto: string;
-  questions: string[];
-  answers: string[];
-  decision: 'advance' | 'reject';
-  explanation: string;
-  evidence: HiringEvidence[];
-  submittedAt: string;
-  durationSeconds: number;
-};
-
-type SqlValue = string | number | Uint8Array | null;
-
-function rowString(row: SqlValue[], index: number): string {
-  const value = row[index];
-  if (typeof value !== 'string') throw new Error(`Unexpected value in SQLite text column ${index}.`);
-  return value;
+function vacancyFromRow(row: Row): HiringVacancy {
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    companyName: String(row.company_name),
+    companyWebsite: String(row.company_website),
+    description: String(row.description),
+    location: String(row.location),
+    employmentType: String(row.employment_type),
+    salaryRange: String(row.salary_range),
+    requiredCriteria: JSON.parse(String(row.required_criteria_json)),
+    preferredCriteria: JSON.parse(String(row.preferred_criteria_json)),
+    createdAt: String(row.created_at),
+    acceptingApplications: row.accepting_applications === 1,
+  };
 }
 
-function rowStringArray(row: SqlValue[], index: number): string[] {
-  const value: unknown = JSON.parse(rowString(row, index));
-  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
-    throw new Error(`Invalid JSON string array in SQLite column ${index}.`);
-  }
-  return value;
-}
-
-function rowEvidenceArray(row: SqlValue[], index: number): HiringEvidence[] {
-  const value: unknown = JSON.parse(rowString(row, index));
-  if (!Array.isArray(value) || !value.every((item) => (
-    item && typeof item.criterion === 'string'
-    && (item.status === 'confirmed' || item.status === 'not_confirmed')
-    && typeof item.evidence === 'string'
-  ))) {
-    throw new Error(`Invalid evidence list in SQLite column ${index}.`);
-  }
-  return value;
-}
-
-function rowLinkArray(row: SqlValue[], index: number): CandidateLink[] {
-  const value: unknown = JSON.parse(rowString(row, index));
-  if (!Array.isArray(value) || !value.every((item) => (
-    item && typeof item.label === 'string'
-    && typeof item.url === 'string'
-    && (/^https?:\/\//iu.test(item.url) || /^tel:\+?\d{9,15}$/u.test(item.url))
-  ))) {
-    throw new Error(`Invalid profile link list in SQLite column ${index}.`);
-  }
-  return value;
-}
-
-function rowDecision(row: SqlValue[], index: number): HiringApplication['decision'] {
-  const value = rowString(row, index);
-  if (value !== 'advance' && value !== 'reject') throw new Error('Invalid hiring decision in SQLite.');
-  return value;
-}
-
-function rowNumber(row: SqlValue[], index: number): number {
-  const value = row[index];
-  if (typeof value !== 'number') throw new Error(`Unexpected value in SQLite numeric column ${index}.`);
-  return value;
+function applicationFromRow(row: Row): HiringApplication {
+  return {
+    id: String(row.id),
+    vacancyId: String(row.vacancy_id),
+    candidateName: String(row.candidate_name),
+    email: String(row.email),
+    candidateRole: String(row.candidate_role),
+    profileSummary: String(row.profile_summary),
+    resumeText: String(row.resume_text),
+    profileLinks: JSON.parse(String(row.profile_links_json)),
+    profilePhoto: String(row.profile_photo),
+    questions: JSON.parse(String(row.questions_json)),
+    answers: JSON.parse(String(row.answers_json)),
+    decision: row.decision as HiringDecision | null,
+    explanation: String(row.explanation),
+    evidence: JSON.parse(String(row.evidence_json)),
+    analysisStatus: row.analysis_status as AnalysisStatus,
+    reviewedAt: String(row.reviewed_at),
+    submittedAt: String(row.submitted_at),
+    consentAt: String(row.consent_at),
+    durationSeconds: Number(row.duration_seconds),
+  };
 }
 
 export class HiringDatabase {
   private constructor(
-    private readonly database: SqlDatabase,
+    private database: SqlDatabase,
+    private readonly SQL: SqlJsStatic,
     readonly filePath: string,
   ) {}
 
@@ -107,227 +86,240 @@ export class HiringDatabase {
     const resolvedPath = path.resolve(filePath);
     mkdirSync(path.dirname(resolvedPath), { recursive: true });
     const SQL = await initSqlJs({
-      locateFile: (filename) => path.join(path.dirname(require.resolve('sql.js')), filename),
+      locateFile: filename => path.join(path.dirname(require.resolve('sql.js')), filename),
     });
     const database = new SQL.Database(existsSync(resolvedPath) ? readFileSync(resolvedPath) : undefined);
-    database.run('PRAGMA foreign_keys = ON');
-    database.run(`
-      CREATE TABLE IF NOT EXISTS vacancies (
-        id TEXT PRIMARY KEY,
-        title TEXT NOT NULL,
-        company_name TEXT NOT NULL,
-        description TEXT NOT NULL,
-        required_criteria_json TEXT NOT NULL,
-        preferred_criteria_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS applications (
-        id TEXT PRIMARY KEY,
-        vacancy_id TEXT NOT NULL REFERENCES vacancies(id),
-        candidate_name TEXT NOT NULL,
-        email TEXT NOT NULL,
-        questions_json TEXT NOT NULL,
-        answers_json TEXT NOT NULL,
-        decision TEXT NOT NULL CHECK (decision IN ('advance', 'reject')),
-        explanation TEXT NOT NULL,
-        evidence_json TEXT NOT NULL,
-        submitted_at TEXT NOT NULL,
-        duration_seconds INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS applications_vacancy_submitted
-        ON applications(vacancy_id, submitted_at DESC);
-    `);
-    const applicationColumns = new Set(
-      database.exec('PRAGMA table_info(applications)')[0]?.values.map((row) => row[1]) ?? [],
-    );
-    for (const [column, definition] of [
-      ['candidate_role', "TEXT NOT NULL DEFAULT ''"],
-      ['profile_summary', "TEXT NOT NULL DEFAULT ''"],
-      ['resume_text', "TEXT NOT NULL DEFAULT ''"],
-      ['profile_links_json', "TEXT NOT NULL DEFAULT '[]'"],
-      ['profile_photo', "TEXT NOT NULL DEFAULT ''"],
-    ]) {
-      if (!applicationColumns.has(column)) {
-        database.run(`ALTER TABLE applications ADD COLUMN ${column} ${definition}`);
-      }
-    }
-    const vacancyColumns = new Set(
-      database.exec('PRAGMA table_info(vacancies)')[0]?.values.map((row) => row[1]) ?? [],
-    );
-    for (const [column, definition] of [
-      ['company_website', "TEXT NOT NULL DEFAULT ''"],
-      ['location', "TEXT NOT NULL DEFAULT ''"],
-      ['employment_type', "TEXT NOT NULL DEFAULT ''"],
-      ['salary_range', "TEXT NOT NULL DEFAULT ''"],
-    ]) {
-      if (!vacancyColumns.has(column)) {
-        database.run(`ALTER TABLE vacancies ADD COLUMN ${column} ${definition}`);
-      }
-    }
-    const store = new HiringDatabase(database, resolvedPath);
-    store.persist();
+    const store = new HiringDatabase(database, SQL, resolvedPath);
+    database.run('PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
+    store.migrate();
     return store;
   }
 
+  private migrate(): void {
+    this.change(() => {
+      this.database.run(`
+        CREATE TABLE IF NOT EXISTS vacancies (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          company_name TEXT NOT NULL,
+          description TEXT NOT NULL,
+          required_criteria_json TEXT NOT NULL,
+          preferred_criteria_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+      const vacancyColumns = new Set(this.rows('PRAGMA table_info(vacancies)').map(row => row.name));
+      for (const [column, definition] of [
+        ['company_website', "TEXT NOT NULL DEFAULT ''"],
+        ['location', "TEXT NOT NULL DEFAULT ''"],
+        ['employment_type', "TEXT NOT NULL DEFAULT ''"],
+        ['salary_range', "TEXT NOT NULL DEFAULT ''"],
+        ['accepting_applications', 'INTEGER NOT NULL DEFAULT 1'],
+      ]) {
+        if (!vacancyColumns.has(column)) this.database.run(`ALTER TABLE vacancies ADD COLUMN ${column} ${definition}`);
+      }
+
+      const columns = this.rows('PRAGMA table_info(applications)');
+      if (!columns.length) {
+        this.database.run(applicationSchema);
+      } else if (!columns.some(row => row.name === 'reviewed_at')) {
+        const previousColumns = new Set(columns.map(row => row.name));
+        const optionalFields = ['candidate_role', 'profile_summary', 'resume_text', 'profile_links_json', 'profile_photo']
+          .filter(column => previousColumns.has(column));
+        const fields = [
+          'id', 'vacancy_id', 'candidate_name', 'email', 'questions_json', 'answers_json',
+          'decision', 'explanation', 'evidence_json', 'submitted_at', 'duration_seconds',
+          ...optionalFields,
+        ].join(', ');
+        this.database.run(`ALTER TABLE applications RENAME TO applications_before_mvp;
+          ${applicationSchema}
+          INSERT INTO applications (${fields}) SELECT ${fields} FROM applications_before_mvp;
+          DROP TABLE applications_before_mvp;`);
+      }
+
+      this.database.run(`
+        CREATE INDEX IF NOT EXISTS applications_vacancy_submitted
+          ON applications(vacancy_id, submitted_at DESC);
+        CREATE TABLE IF NOT EXISTS application_drafts (
+          id TEXT PRIMARY KEY,
+          token_hash TEXT NOT NULL UNIQUE,
+          vacancy_id TEXT NOT NULL REFERENCES vacancies(id),
+          payload_json TEXT,
+          expires_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS draft_expiry ON application_drafts(expires_at);
+        UPDATE applications SET analysis_status = 'manual_review' WHERE analysis_status = 'pending';
+      `);
+    });
+  }
+
   seedVacancy(vacancy: HiringVacancy): void {
-    if (this.query('SELECT id FROM vacancies WHERE id = ?', [vacancy.id]).length) return;
-    this.insertVacancy(vacancy);
+    if (!this.getVacancy(vacancy.id)) this.insertVacancy(vacancy);
   }
 
   listVacancies(): HiringVacancy[] {
-    return this.query(`
-      SELECT id, title, company_name, company_website, description, location,
-        employment_type, salary_range, required_criteria_json,
-        preferred_criteria_json, created_at
-      FROM vacancies ORDER BY created_at DESC
-    `).map((row) => this.mapVacancy(row));
+    return this.rows('SELECT * FROM vacancies ORDER BY created_at DESC').map(vacancyFromRow);
   }
 
   getVacancy(id: string): HiringVacancy | undefined {
-    const row = this.query(`
-      SELECT id, title, company_name, company_website, description, location,
-        employment_type, salary_range, required_criteria_json,
-        preferred_criteria_json, created_at
-      FROM vacancies WHERE id = ?
-    `, [id])[0];
-    return row ? this.mapVacancy(row) : undefined;
+    const row = this.rows('SELECT * FROM vacancies WHERE id = ?', [id])[0];
+    return row && vacancyFromRow(row);
   }
 
   insertVacancy(vacancy: HiringVacancy): void {
-    this.database.run(`
-      INSERT INTO vacancies (
-        id, title, company_name, company_website, description, location,
-        employment_type, salary_range, required_criteria_json,
-        preferred_criteria_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, [
-      vacancy.id,
-      vacancy.title,
-      vacancy.companyName,
-      vacancy.companyWebsite,
-      vacancy.description,
-      vacancy.location,
-      vacancy.employmentType,
-      vacancy.salaryRange,
-      JSON.stringify(vacancy.requiredCriteria),
-      JSON.stringify(vacancy.preferredCriteria),
-      vacancy.createdAt,
-    ]);
-    this.persist();
+    this.change(() => this.database.run(`
+      INSERT INTO vacancies (title, company_name, company_website, description, location, employment_type,
+        salary_range, required_criteria_json, preferred_criteria_json, created_at, accepting_applications, id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, this.vacancyValues(vacancy)));
   }
 
   updateVacancy(vacancy: HiringVacancy): boolean {
-    this.database.run(`
-      UPDATE vacancies SET
-        title = ?, company_name = ?, company_website = ?, description = ?,
-        location = ?, employment_type = ?, salary_range = ?,
-        required_criteria_json = ?, preferred_criteria_json = ?
-      WHERE id = ?
-    `, [
-      vacancy.title,
-      vacancy.companyName,
-      vacancy.companyWebsite,
-      vacancy.description,
-      vacancy.location,
-      vacancy.employmentType,
-      vacancy.salaryRange,
-      JSON.stringify(vacancy.requiredCriteria),
-      JSON.stringify(vacancy.preferredCriteria),
-      vacancy.id,
-    ]);
-    if (!this.database.getRowsModified()) return false;
-    this.persist();
-    return true;
+    return this.change(() => {
+      this.database.run(`
+        UPDATE vacancies SET title = ?, company_name = ?, company_website = ?, description = ?, location = ?,
+          employment_type = ?, salary_range = ?, required_criteria_json = ?, preferred_criteria_json = ?,
+          created_at = ?, accepting_applications = ?
+        WHERE id = ?
+      `, this.vacancyValues(vacancy));
+      return this.database.getRowsModified() > 0;
+    });
+  }
+
+  private vacancyValues(vacancy: HiringVacancy): Params {
+    return [
+      vacancy.title, vacancy.companyName, vacancy.companyWebsite, vacancy.description, vacancy.location,
+      vacancy.employmentType, vacancy.salaryRange, JSON.stringify(vacancy.requiredCriteria),
+      JSON.stringify(vacancy.preferredCriteria), vacancy.createdAt, Number(vacancy.acceptingApplications), vacancy.id,
+    ];
   }
 
   listApplications(vacancyId: string): HiringApplication[] {
-    return this.query(`
-      SELECT id, vacancy_id, candidate_name, email, questions_json, answers_json,
-        decision, explanation, evidence_json, submitted_at, duration_seconds,
-        candidate_role, profile_summary, resume_text, profile_links_json, profile_photo
-      FROM applications WHERE vacancy_id = ? ORDER BY submitted_at DESC
-    `, [vacancyId]).map((row) => this.mapApplication(row));
+    return this.rows('SELECT * FROM applications WHERE vacancy_id = ? ORDER BY submitted_at DESC', [vacancyId])
+      .map(applicationFromRow);
+  }
+
+  getApplication(id: string): HiringApplication | undefined {
+    const row = this.rows('SELECT * FROM applications WHERE id = ?', [id])[0];
+    return row && applicationFromRow(row);
   }
 
   insertApplication(application: HiringApplication): void {
+    this.change(() => this.writeApplication(application));
+  }
+
+  private writeApplication(application: HiringApplication): void {
     this.database.run(`
       INSERT INTO applications (
-        id, vacancy_id, candidate_name, email, questions_json, answers_json,
-        decision, explanation, evidence_json, submitted_at, duration_seconds,
-        candidate_role, profile_summary, resume_text, profile_links_json, profile_photo
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        id, vacancy_id, candidate_name, email, questions_json, answers_json, decision, explanation, evidence_json,
+        submitted_at, duration_seconds, candidate_role, profile_summary, resume_text, profile_links_json,
+        profile_photo, analysis_status, reviewed_at, consent_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
-      application.id,
-      application.vacancyId,
-      application.candidateName,
-      application.email,
-      JSON.stringify(application.questions),
-      JSON.stringify(application.answers),
-      application.decision,
-      application.explanation,
-      JSON.stringify(application.evidence),
-      application.submittedAt,
-      application.durationSeconds,
-      application.candidateRole,
-      application.profileSummary,
-      application.resumeText,
-      JSON.stringify(application.profileLinks),
-      application.profilePhoto,
+      application.id, application.vacancyId, application.candidateName, application.email,
+      JSON.stringify(application.questions), JSON.stringify(application.answers),
+      application.decision, application.explanation, JSON.stringify(application.evidence),
+      application.submittedAt, application.durationSeconds, application.candidateRole, application.profileSummary,
+      application.resumeText, JSON.stringify(application.profileLinks), application.profilePhoto,
+      application.analysisStatus, application.reviewedAt, application.consentAt,
     ]);
-    this.persist();
+  }
+
+  saveDraft(draft: CandidateDraft): void {
+    this.change(() => this.database.run(`
+      INSERT INTO application_drafts (id, token_hash, vacancy_id, payload_json, expires_at) VALUES (?, ?, ?, ?, ?)
+    `, [draft.id, draft.tokenHash, draft.vacancyId, JSON.stringify(draft.payload), draft.expiresAt]));
+  }
+
+  getDraft(tokenHash: string, now: string): CandidateDraft | undefined {
+    const row = this.rows('SELECT * FROM application_drafts WHERE token_hash = ? AND expires_at > ?', [tokenHash, now])[0];
+    if (!row) return undefined;
+    return {
+      id: String(row.id),
+      tokenHash,
+      vacancyId: String(row.vacancy_id),
+      payload: row.payload_json === null ? null : JSON.parse(String(row.payload_json)),
+      expiresAt: String(row.expires_at),
+    };
+  }
+
+  updateDraftAnswers(id: string, payload: DraftPayload): void {
+    this.change(() => this.database.run(
+      'UPDATE application_drafts SET payload_json = ? WHERE id = ? AND payload_json IS NOT NULL',
+      [JSON.stringify(payload), id],
+    ));
+  }
+
+  submitDraft(application: HiringApplication, expiresAt: string): void {
+    this.change(() => {
+      this.writeApplication(application);
+      this.database.run('UPDATE application_drafts SET payload_json = NULL, expires_at = ? WHERE id = ?', [expiresAt, application.id]);
+    });
+  }
+
+  saveAnalysis(id: string, status: AnalysisStatus, evidence: HiringEvidence[]): void {
+    this.change(() => this.database.run(
+      "UPDATE applications SET analysis_status = ?, evidence_json = ? WHERE id = ? AND analysis_status = 'pending'",
+      [status, JSON.stringify(evidence), id],
+    ));
+  }
+
+  reviewApplication(id: string, decision: HiringDecision, explanation: string, reviewedAt: string): void {
+    this.change(() => this.database.run(
+      'UPDATE applications SET decision = ?, explanation = ?, reviewed_at = ? WHERE id = ?',
+      [decision, explanation, reviewedAt, id],
+    ));
+  }
+
+  purgeExpired(now: string): void {
+    if (!this.rows('SELECT id FROM application_drafts WHERE expires_at <= ? LIMIT 1', [now]).length) return;
+    this.change(() => {
+      this.database.run('DELETE FROM applications WHERE id IN (SELECT id FROM application_drafts WHERE expires_at <= ?)', [now]);
+      this.database.run('DELETE FROM application_drafts WHERE expires_at <= ?', [now]);
+    });
   }
 
   close(): void {
     this.database.close();
   }
 
-  private query(sql: string, params: (string | number | null)[] = []): SqlValue[][] {
-    return this.database.exec(sql, params)[0]?.values ?? [];
+  private rows(sql: string, params: Params = []): Row[] {
+    const result = this.database.exec(sql, params)[0];
+    if (!result) return [];
+    return result.values.map(values => Object.fromEntries(result.columns.map((column, index) => [column, values[index]])));
   }
 
-  private mapVacancy(row: SqlValue[]): HiringVacancy {
-    return {
-      id: rowString(row, 0),
-      title: rowString(row, 1),
-      companyName: rowString(row, 2),
-      companyWebsite: rowString(row, 3),
-      description: rowString(row, 4),
-      location: rowString(row, 5),
-      employmentType: rowString(row, 6),
-      salaryRange: rowString(row, 7),
-      requiredCriteria: rowStringArray(row, 8),
-      preferredCriteria: rowStringArray(row, 9),
-      createdAt: rowString(row, 10),
-    };
-  }
-
-  private mapApplication(row: SqlValue[]): HiringApplication {
-    return {
-      id: rowString(row, 0),
-      vacancyId: rowString(row, 1),
-      candidateName: rowString(row, 2),
-      email: rowString(row, 3),
-      questions: rowStringArray(row, 4),
-      answers: rowStringArray(row, 5),
-      decision: rowDecision(row, 6),
-      explanation: rowString(row, 7),
-      evidence: rowEvidenceArray(row, 8),
-      submittedAt: rowString(row, 9),
-      durationSeconds: rowNumber(row, 10),
-      candidateRole: rowString(row, 11),
-      profileSummary: rowString(row, 12),
-      resumeText: rowString(row, 13),
-      profileLinks: rowLinkArray(row, 14),
-      profilePhoto: rowString(row, 15),
-    };
+  private change<T>(operation: () => T): T {
+    this.database.run('BEGIN');
+    let result: T;
+    try {
+      result = operation();
+      this.database.run('COMMIT');
+    } catch (error) {
+      this.database.run('ROLLBACK');
+      throw error;
+    }
+    try {
+      this.persist();
+    } catch (error) {
+      if (existsSync(this.filePath)) {
+        const stored = new this.SQL.Database(readFileSync(this.filePath));
+        this.database.close();
+        this.database = stored;
+        this.database.run('PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
+      }
+      throw error;
+    }
+    return result;
   }
 
   private persist(): void {
     const temporaryPath = `${this.filePath}.${process.pid}.tmp`;
     try {
-      writeFileSync(temporaryPath, this.database.export());
+      writeFileSync(temporaryPath, this.database.export(), { mode: 0o600 });
       renameSync(temporaryPath, this.filePath);
     } finally {
+      this.database.run('PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
       if (existsSync(temporaryPath)) unlinkSync(temporaryPath);
     }
   }

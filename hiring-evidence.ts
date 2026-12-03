@@ -1,89 +1,28 @@
-type EvidenceToken = {
-  value: string;
-  start: number;
-  end: number;
-};
-
-function getEvidenceTokens(text: string): EvidenceToken[] {
-  const tokens: EvidenceToken[] = [];
-  const pattern = /[\p{L}\p{N}]+/gu;
-  for (const match of text.matchAll(pattern)) {
-    const value = match[0].toLocaleLowerCase().replace(/ё/g, 'е');
-    tokens.push({ value, start: match.index, end: match.index + match[0].length });
-  }
-  return tokens;
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/gu, ' ').trim();
 }
 
-export function findVerifiedEvidence(source: string, citation: string): string | null {
-  const sourceTokens = getEvidenceTokens(source);
-  const citationTokens = getEvidenceTokens(citation);
-  if (!sourceTokens.length || !citationTokens.length) return null;
+export function findVerifiedEvidence(sources: string[], citation: string): string | null {
+  const quote = normalizeWhitespace(citation);
+  if (quote.length > 500 || (quote.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) < 3) return null;
 
-  let bestMatch: { start: number; end: number; length: number } | null = null;
-  for (let citationIndex = 0; citationIndex < citationTokens.length; citationIndex += 1) {
-    for (let sourceIndex = 0; sourceIndex < sourceTokens.length; sourceIndex += 1) {
-      let length = 0;
-      while (
-        citationIndex + length < citationTokens.length
-        && sourceIndex + length < sourceTokens.length
-        && citationTokens[citationIndex + length].value === sourceTokens[sourceIndex + length].value
-      ) {
-        length += 1;
+  // Match a whole quote within one source, keeping its wording, negations and units.
+  for (const source of sources) {
+    const normalized = normalizeWhitespace(source);
+    let offset = normalized.indexOf(quote);
+    while (offset !== -1) {
+      const word = /[\p{L}\p{N}]/u;
+      const before = normalized[offset - 1] ?? '';
+      const after = normalized[offset + quote.length] ?? '';
+      if ((!word.test(before) || !word.test(quote[0])) && (!word.test(after) || !word.test(quote.at(-1)!))) {
+        return normalized.slice(offset, offset + quote.length);
       }
-
-      const matchedValues = citationTokens
-        .slice(citationIndex, citationIndex + length)
-        .map((token) => token.value);
-      const hasNumericAnchor = matchedValues.some((value) => /^\d+$/.test(value));
-      const minimumLength = hasNumericAnchor ? 2 : 3;
-      const hasExactLongToken = length === 1 && matchedValues[0].length >= 4
-        && /\d/.test(matchedValues[0]);
-      if (length < minimumLength && !hasExactLongToken) continue;
-
-      const citationNumbers = citationTokens
-        .map((token) => token.value)
-        .filter((value) => /^\d+$/.test(value));
-      if (citationNumbers.some((number) => !sourceTokens.some((token) => token.value === number))) continue;
-
-      if (!bestMatch || length > bestMatch.length) {
-        bestMatch = {
-          start: sourceTokens[sourceIndex].start,
-          end: sourceTokens[sourceIndex + length - 1].end,
-          length,
-        };
-      }
+      offset = normalized.indexOf(quote, offset + 1);
     }
   }
-
-  return bestMatch ? source.slice(bestMatch.start, bestMatch.end) : null;
+  return null;
 }
 
 export function buildClarificationQuestion(criterion: string): string {
-  return `Расскажите, пожалуйста, какой у вас опыт по требованию «${criterion}»? Приведите короткий пример из своей практики.`;
-}
-
-export function findMinimumExperienceEvidence(
-  criterion: string,
-  answers: { question: string; answer: string }[],
-): string | null {
-  const minimumMatch = criterion.match(/(\d+(?:[.,]\d+)?)\s*\+?\s*(лет|год(?:а|ов)?|years?)/iu);
-  if (!minimumMatch || !/(?:опыт|стаж|experience)/iu.test(criterion)) return null;
-  const minimumYears = Number(minimumMatch[1].replace(',', '.'));
-  const genericTerms = new Set([
-    'опыт', 'опыта', 'опытом', 'стаж', 'стажа', 'работа', 'работы', 'работе',
-    'от', 'не', 'менее', 'минимум', 'год', 'года', 'лет', 'years', 'year', 'experience',
-  ]);
-  const topicTerms = getEvidenceTokens(criterion)
-    .map((token) => token.value)
-    .filter((token) => !/^\d+$/.test(token) && !genericTerms.has(token));
-
-  for (const pair of answers) {
-    if (!/(?:опыт|стаж|лет|года|год|years?|experience)/iu.test(pair.question)) continue;
-    const pairTokens = new Set(getEvidenceTokens(`${pair.question} ${pair.answer}`).map((token) => token.value));
-    if (topicTerms.some((term) => !pairTokens.has(term))) continue;
-    const answerMatch = pair.answer.match(/(\d+(?:[.,]\d+)?)\s*(лет|год(?:а|ов|у)?|years?)/iu);
-    if (!answerMatch || Number(answerMatch[1].replace(',', '.')) < minimumYears) continue;
-    return answerMatch[0];
-  }
-  return null;
+  return `Какой у вас опыт по требованию «${criterion}»? Приведите короткий пример. Если опыта пока нет, укажите это.`;
 }
