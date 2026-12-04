@@ -8,6 +8,7 @@ import xss, { FilterXSS } from 'xss';
 import { HiringDatabase } from './hiring-database.ts';
 import { createHiringRouter } from './hiring-routes.ts';
 import type { HiringVacancy } from './hiring-types.ts';
+import { heuristicRequirement } from './vacancy-requirements.ts';
 
 const require = createRequire(import.meta.url);
 const { PDFParse } = require('pdf-parse');
@@ -1133,6 +1134,11 @@ const demoVacancy: HiringVacancy = {
     'Развитие дизайн-системы',
     'Наставничество дизайнеров',
   ],
+  structuredRequirements: [
+    'От 5 лет опыта в продуктовом дизайне',
+    'Опыт пользовательских исследований',
+    'Полный цикл работы над цифровым продуктом',
+  ].map(heuristicRequirement),
   createdAt: new Date().toISOString(),
   acceptingApplications: true,
 };

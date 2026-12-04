@@ -1,6 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, CheckCircle2, FileText, LockKeyhole, MessageCircle, RefreshCw, ShieldCheck, Upload, X } from 'lucide-react';
-import type { CandidateReceipt, HiringVacancy } from '../../hiring-types.ts';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, CheckCircle2, FileText, Lightbulb, LockKeyhole, MessageCircle, RefreshCw, ShieldCheck, Sparkles, Upload, X } from 'lucide-react';
+import type { CandidateFeedback, CandidateReceipt, HiringVacancy, ResumeAnalysis } from '../../hiring-types.ts';
 import { hiringRequest, HttpError, type CandidateState, type PublicDraft, type Session } from '../hiring-client.ts';
 import { Brand, errorMessage, Feedback, Loading } from './HiringCommon.tsx';
 import { GitHubAnalysisView } from './GitHubAnalysisView.tsx';
@@ -226,6 +226,7 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
               <p>{receipt.decision ? receipt.explanation : 'Резюме и ответы доступны работодателю. Когда HR примет решение, оно появится на этой странице.'}</p>
             </div>
             <Feedback error={error} />
+            <CandidateFeedbackCard token={token} initialFeedback={receipt.candidateFeedback ?? null} />
             <button type="button" className="button button-outline" onClick={() => void refreshReceipt()} disabled={busy}><RefreshCw className={busy ? 'spin' : ''} size={15} /> Обновить статус</button>
             {updateNote && <p className="receipt-notice" role="status">{updateNote}</p>}
           </section> : draft ? <form className="candidate-card questions-card" onSubmit={answer}>
@@ -236,6 +237,8 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
                 ? draft.analysis.summary || 'Ответы помогут работодателю оценить опыт по требованиям вакансии.'
                 : 'Доступны стандартные вопросы по требованиям вакансии. Ответы прочитает работодатель.'}</p>
             </div>
+            <RequirementEvidence criteria={draft.analysis.criteria} questionCount={draft.analysis.questions.length} />
+            <CandidateFeedbackCard token={token} initialFeedback={draft.candidateFeedback ?? null} />
             <GitHubAnalysisView report={draft.analysis.githubAnalysis} />
             {draft.answers.length ? <div className="chat-thread">
               {draft.analysis.questions.slice(0, index).map((question, position) => <div className="chat-turn" key={position}>
@@ -285,4 +288,73 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
       </>}
     </main>
   </div>;
+}
+
+function RequirementEvidence({ criteria, questionCount }: {
+  criteria: ResumeAnalysis['criteria'];
+  questionCount: number;
+}) {
+  if (!criteria.length) return null;
+  return <section className="criteria-review" aria-label="Сопоставление резюме с требованиями">
+    {criteria.map((criterion, index) => {
+      const confirmed = criterion.status === 'confirmed';
+      return <div className="criterion-review" key={criterion.criterion}>
+        <span className={`criterion-indicator ${confirmed ? 'criterion-confirmed' : 'criterion-question'}`}>
+          {confirmed ? <Check size={13} /> : <MessageCircle size={13} />}
+        </span>
+        <span><strong>{criterion.criterion}</strong><small>{confirmed
+          ? `Уже подтверждено в резюме: «${criterion.evidence}»`
+          : index < questionCount ? 'Уточним коротким вопросом ниже.'
+            : 'По этому пункту HR проверит информацию в материалах отклика.'}</small></span>
+      </div>;
+    })}
+  </section>;
+}
+
+function CandidateFeedbackCard({ token, initialFeedback }: {
+  token: string;
+  initialFeedback: CandidateFeedback | null;
+}) {
+  const [feedback, setFeedback] = useState(initialFeedback);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => setFeedback(initialFeedback), [initialFeedback]);
+
+  async function getFeedback() {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await hiringRequest<{ feedback: CandidateFeedback }>('/candidate-feedback', {
+        method: 'POST',
+        token,
+      });
+      setFeedback(result.feedback);
+    } catch (requestError) {
+      setError(errorMessage(requestError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="candidate-feedback-card">
+    <div className="candidate-feedback-heading"><span><Lightbulb size={17} /></span><div>
+      <h3>Обратная связь до ответа HR</h3>
+      <p>Рекомендации по резюме и опыту — это не решение о найме.</p>
+    </div></div>
+    {!feedback ? <button type="button" className="button button-outline" onClick={() => void getFeedback()} disabled={busy}>
+      <Sparkles size={15} /> {busy ? 'Готовим рекомендации…' : 'Получить обратную связь'}
+    </button> : <div className="candidate-feedback-content">
+      <p>{feedback.summary}</p>
+      {([
+        ['Что уже подтверждено', feedback.strengths],
+        ['Что можно уточнить', feedback.missingInformation],
+        ['Как усилить резюме', feedback.resumeSuggestions],
+        ['Что добавить из GitHub', feedback.githubSuggestions],
+      ] as const).filter(([, items]) => items.length > 0).map(([title, items]) => (
+        <div key={title}><strong>{title}</strong><ul>{items.map((item, index) => <li key={index}>{item}</li>)}</ul></div>
+      ))}
+    </div>}
+    <Feedback error={error} />
+  </section>;
 }

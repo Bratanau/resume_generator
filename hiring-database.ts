@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import initSqlJs, { type Database as SqlDatabase, type SqlJsStatic } from 'sql.js';
 import { emptyGitHubAnalysis } from './github-analysis.ts';
-import type { AnalysisStatus, CandidateDraft, DraftPayload, HiringApplication, HiringDecision, HiringEvidence, HiringVacancy } from './hiring-types.ts';
+import type { AnalysisStatus, CandidateDraft, CandidateFeedback, DraftPayload, HiringApplication, HiringDecision, HiringEvidence, HiringVacancy } from './hiring-types.ts';
 
 export type { HiringApplication, HiringVacancy } from './hiring-types.ts';
 
@@ -33,7 +33,8 @@ const applicationSchema = `
     resume_pdf_base64 TEXT NOT NULL DEFAULT '',
     analysis_status TEXT NOT NULL DEFAULT 'manual_review',
     reviewed_at TEXT NOT NULL DEFAULT '',
-    consent_at TEXT NOT NULL DEFAULT ''
+    consent_at TEXT NOT NULL DEFAULT '',
+    candidate_feedback_json TEXT NOT NULL DEFAULT 'null'
   );
 `;
 
@@ -49,6 +50,7 @@ function vacancyFromRow(row: Row): HiringVacancy {
     salaryRange: String(row.salary_range),
     requiredCriteria: JSON.parse(String(row.required_criteria_json)),
     preferredCriteria: JSON.parse(String(row.preferred_criteria_json)),
+    structuredRequirements: JSON.parse(String(row.structured_requirements_json ?? '[]')),
     createdAt: String(row.created_at),
     acceptingApplications: row.accepting_applications === 1,
   };
@@ -65,6 +67,7 @@ function applicationFromRow(row: Row): HiringApplication {
     resumeText: String(row.resume_text),
     profileLinks: JSON.parse(String(row.profile_links_json)),
     githubAnalysis: JSON.parse(String(row.github_analysis_json ?? JSON.stringify(emptyGitHubAnalysis()))),
+    candidateFeedback: JSON.parse(String(row.candidate_feedback_json ?? 'null')),
     hasProfilePhoto: Boolean(row.profile_photo && String(row.profile_photo)),
     hasResumePdf: Boolean(row.resume_pdf_base64 && String(row.resume_pdf_base64)),
     questions: JSON.parse(String(row.questions_json)),
@@ -120,6 +123,7 @@ export class HiringDatabase {
         ['employment_type', "TEXT NOT NULL DEFAULT ''"],
         ['salary_range', "TEXT NOT NULL DEFAULT ''"],
         ['accepting_applications', 'INTEGER NOT NULL DEFAULT 1'],
+        ['structured_requirements_json', "TEXT NOT NULL DEFAULT '[]'"],
       ]) {
         if (!vacancyColumns.has(column)) this.database.run(`ALTER TABLE vacancies ADD COLUMN ${column} ${definition}`);
       }
@@ -150,6 +154,9 @@ export class HiringDatabase {
       }
       if (!applicationColumns.has('resume_pdf_base64')) {
         this.database.run("ALTER TABLE applications ADD COLUMN resume_pdf_base64 TEXT NOT NULL DEFAULT ''");
+      }
+      if (!applicationColumns.has('candidate_feedback_json')) {
+        this.database.run("ALTER TABLE applications ADD COLUMN candidate_feedback_json TEXT NOT NULL DEFAULT 'null'");
       }
 
       this.database.run(`
@@ -192,8 +199,9 @@ export class HiringDatabase {
   insertVacancy(vacancy: HiringVacancy): void {
     this.change(() => this.database.run(`
       INSERT INTO vacancies (title, company_name, company_website, description, location, employment_type,
-        salary_range, required_criteria_json, preferred_criteria_json, created_at, accepting_applications, id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        salary_range, required_criteria_json, preferred_criteria_json, created_at, accepting_applications, id,
+        structured_requirements_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, this.vacancyValues(vacancy)));
   }
 
@@ -202,9 +210,14 @@ export class HiringDatabase {
       this.database.run(`
         UPDATE vacancies SET title = ?, company_name = ?, company_website = ?, description = ?, location = ?,
           employment_type = ?, salary_range = ?, required_criteria_json = ?, preferred_criteria_json = ?,
-          created_at = ?, accepting_applications = ?
+          created_at = ?, accepting_applications = ?, structured_requirements_json = ?
         WHERE id = ?
-      `, this.vacancyValues(vacancy));
+      `, [
+        vacancy.title, vacancy.companyName, vacancy.companyWebsite, vacancy.description, vacancy.location,
+        vacancy.employmentType, vacancy.salaryRange, JSON.stringify(vacancy.requiredCriteria),
+        JSON.stringify(vacancy.preferredCriteria), vacancy.createdAt, Number(vacancy.acceptingApplications),
+        JSON.stringify(vacancy.structuredRequirements ?? []), vacancy.id,
+      ]);
       return this.database.getRowsModified() > 0;
     });
   }
@@ -214,6 +227,7 @@ export class HiringDatabase {
       vacancy.title, vacancy.companyName, vacancy.companyWebsite, vacancy.description, vacancy.location,
       vacancy.employmentType, vacancy.salaryRange, JSON.stringify(vacancy.requiredCriteria),
       JSON.stringify(vacancy.preferredCriteria), vacancy.createdAt, Number(vacancy.acceptingApplications), vacancy.id,
+      JSON.stringify(vacancy.structuredRequirements ?? []),
     ];
   }
 
@@ -263,8 +277,9 @@ export class HiringDatabase {
       INSERT INTO applications (
         id, vacancy_id, candidate_name, email, questions_json, answers_json, decision, explanation, evidence_json,
         submitted_at, duration_seconds, candidate_role, profile_summary, resume_text, profile_links_json,
-        github_analysis_json, profile_photo, resume_pdf_base64, analysis_status, reviewed_at, consent_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        github_analysis_json, profile_photo, resume_pdf_base64, analysis_status, reviewed_at, consent_at,
+        candidate_feedback_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       application.id, application.vacancyId, application.candidateName, application.email,
       JSON.stringify(application.questions), JSON.stringify(application.answers),
@@ -273,6 +288,7 @@ export class HiringDatabase {
       application.resumeText, JSON.stringify(application.profileLinks),
       JSON.stringify(application.githubAnalysis ?? emptyGitHubAnalysis()), application.profilePhoto ?? '',
       application.resumePdfBase64 ?? '', application.analysisStatus, application.reviewedAt, application.consentAt,
+      JSON.stringify(application.candidateFeedback ?? null),
     ]);
   }
 
@@ -305,9 +321,20 @@ export class HiringDatabase {
   }
 
   updateDraftAnswers(id: string, payload: DraftPayload): void {
+    this.updateDraftPayload(id, payload);
+  }
+
+  updateDraftPayload(id: string, payload: DraftPayload): void {
     this.change(() => this.database.run(
       'UPDATE application_drafts SET payload_json = ? WHERE id = ? AND payload_json IS NOT NULL',
       [JSON.stringify(payload), id],
+    ));
+  }
+
+  saveCandidateFeedback(applicationId: string, feedback: CandidateFeedback): void {
+    this.change(() => this.database.run(
+      'UPDATE applications SET candidate_feedback_json = ? WHERE id = ?',
+      [JSON.stringify(feedback), applicationId],
     ));
   }
 

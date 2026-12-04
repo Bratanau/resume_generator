@@ -1,7 +1,7 @@
-import type { CandidateReceipt, ResumeAnalysis } from '../hiring-types.ts';
+import type { CandidateFeedback, CandidateReceipt, ResumeAnalysis } from '../hiring-types.ts';
 
 export type Session = { authenticated: boolean; demoMode: boolean; githubAnalysisEnabled: boolean; retentionDays: number };
-export type PublicDraft = { candidateName: string; analysis: ResumeAnalysis; answers: string[] };
+export type PublicDraft = { candidateName: string; analysis: ResumeAnalysis; answers: string[]; candidateFeedback?: CandidateFeedback | null };
 export type CandidateState = { draft: PublicDraft; receipt?: never } | { receipt: CandidateReceipt; draft?: never };
 
 export class HttpError extends Error {

@@ -1,6 +1,22 @@
 import type { CandidateLink } from './candidate-profile.ts';
 import type { GitHubAnalysis } from './github-analysis.ts';
 
+export type StructuredRequirement = {
+  sourceText: string;
+  technology: string;
+  minimumYears: number | null;
+  question: string;
+  needsReview: boolean;
+};
+
+export type CandidateFeedback = {
+  summary: string;
+  strengths: string[];
+  missingInformation: string[];
+  resumeSuggestions: string[];
+  githubSuggestions: string[];
+};
+
 export type HiringVacancy = {
   id: string;
   title: string;
@@ -12,6 +28,7 @@ export type HiringVacancy = {
   salaryRange: string;
   requiredCriteria: string[];
   preferredCriteria: string[];
+  structuredRequirements: StructuredRequirement[];
   createdAt: string;
   acceptingApplications: boolean;
 };
@@ -35,6 +52,7 @@ export type HiringApplication = {
   resumeText: string;
   profileLinks: CandidateLink[];
   githubAnalysis: GitHubAnalysis;
+  candidateFeedback: CandidateFeedback | null;
   profilePhoto?: string;
   hasProfilePhoto: boolean;
   hasResumePdf: boolean;
@@ -70,6 +88,7 @@ export type DraftPayload = {
   consentAt: string;
   analysis: ResumeAnalysis;
   answers: string[];
+  candidateFeedback?: CandidateFeedback | null;
 };
 
 export type CandidateDraft = {
@@ -84,4 +103,5 @@ export type CandidateReceipt = {
   id: string;
   decision: HiringDecision | null;
   explanation: string;
+  candidateFeedback?: CandidateFeedback | null;
 };

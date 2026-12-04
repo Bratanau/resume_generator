@@ -18,7 +18,9 @@ test('keeps hiring private, saves applications once and leaves the decision to H
   const criterion = 'От 3 лет опыта разработки на React';
   const contradictoryAnswer = 'У меня нет опыта работы с React. Я 5 лет работал с Java.';
   let failInitialAnalysis = false;
+  let confirmResumeRequirement = false;
   let evaluationCount = 0;
+  let feedbackPrompt = '';
   let finishEvaluation!: (value: Record<string, unknown>) => void;
   let failEvaluation!: (error: Error) => void;
   const githubUrl = 'https://github.com/candidate/app';
@@ -44,16 +46,42 @@ test('keeps hiring private, saves applications once and leaves the decision to H
     demoMode: false,
     hrPassword: 'test-password',
     secureCookie: false,
+    async fetchHH(id) {
+      assert.equal(id, '123456789');
+      return {
+        name: 'Инженер',
+        description: '<p>Разработка продуктов.</p><h3>Требования:</h3><ul><li>Опыт с React</li></ul>',
+        employer: { name: 'HH Company', site_url: 'https://company.example' },
+        area: { name: 'Москва' },
+        employment: { name: 'Полная занятость' },
+        experience: { name: 'От 3 лет' },
+        key_skills: [{ name: 'React' }],
+        salary: { from: 100000, to: 150000, currency: 'RUR' },
+      };
+    },
     extractPdf: async () => ({
       text: 'Техническое резюме. Разрабатывал веб-интерфейсы на Vue и JavaScript.',
       photo: profilePhoto,
     }),
     async generate(prompt) {
-      if (prompt.startsWith('Подготовь')) {
+      if (prompt.startsWith('Преобразуй каждое требование')) {
+        return {
+          requirements: [{
+            criterionIndex: 0,
+            technology: 'React',
+            minimumYears: 3,
+            question: 'Сколько лет вы применяете React?',
+            needsReview: false,
+          }],
+        };
+      }
+      if (prompt.startsWith('Сопоставь резюме')) {
         if (failInitialAnalysis) throw new Error('test outage');
         return {
           candidateRole: 'Frontend',
-          criteria: [{ criterionIndex: 0, status: 'not_confirmed', question: 'Сколько лет вы разрабатывали на React?' }],
+          criteria: [confirmResumeRequirement
+            ? { criterionIndex: 0, status: 'confirmed', evidence: 'Пять лет коммерческого опыта разработки интерфейсов на React.' }
+            : { criterionIndex: 0, status: 'not_confirmed', question: 'Сколько лет вы разрабатывали на React?' }],
           githubAnalysis: {
             summary: 'Публичный проект с React.',
             repositories: [{
@@ -63,6 +91,16 @@ test('keeps hiring private, saves applications once and leaves the decision to H
               skills: [{ technology: 'React', level: 'working', evidence: '"react":"^19.0.0"' }],
             }],
           },
+        };
+      }
+      if (prompt.startsWith('Подготовь обратную связь кандидату')) {
+        feedbackPrompt = prompt;
+        return {
+          summary: 'Есть релевантный опыт, уточните детали вклада.',
+          strengths: ['В резюме есть опыт разработки.'],
+          missingInformation: ['Не указаны примеры использования React в проектах.'],
+          resumeSuggestions: ['Добавьте конкретные результаты работы.'],
+          githubSuggestions: ['Опишите проект app и укажите свой реальный вклад.'],
         };
       }
       evaluationCount++;
@@ -107,12 +145,20 @@ test('keeps hiring private, saves applications once and leaves the decision to H
   assert.equal(sessionInfo.body.githubAnalysisEnabled, true);
   await request('/vacancies', 'GET', 401);
   await request('/vacancies', 'POST', 401, vacancyPayload);
+  await request('/vacancies/import-hh', 'POST', 401, { url: 'https://hh.ru/vacancy/123456789' });
   await request('/session', 'POST', 401, { password: 'wrong-password' });
   const session = await request('/session', 'POST', 200, { password: 'test-password' });
   assert.match(session.headers.get('set-cookie') ?? '', /HttpOnly; SameSite=Strict/u);
   cookie = session.headers.get('set-cookie')!.split(';')[0];
+  const importedHH = await request('/vacancies/import-hh', 'POST', 200, { url: 'https://spb.hh.ru/vacancy/123456789' });
+  assert.equal(importedHH.body.vacancy.title, 'Инженер');
+  assert.equal(importedHH.body.vacancy.companyWebsite, 'https://company.example/');
+  assert(importedHH.body.vacancy.requiredCriteria.includes('Опыт с React'));
+  assert(importedHH.body.vacancy.structuredRequirements.length > 0);
   const result = await request('/vacancies', 'POST', 201, vacancyPayload);
   const vacancy: HiringVacancy = result.body.vacancy;
+  assert.equal(vacancy.structuredRequirements[0].technology, 'React');
+  assert.equal(vacancy.structuredRequirements[0].minimumYears, 3);
   const hrCookie = cookie;
   cookie = '';
   await request(`/vacancies/${vacancy.id}/invitations`, 'POST', 401);
@@ -139,6 +185,11 @@ test('keeps hiring private, saves applications once and leaves the decision to H
   assert.equal(draft.draft.analysis.assisted, true);
   assert.equal(draft.draft.analysis.githubAnalysis.status, 'analyzed');
   assert.equal(draft.draft.analysis.githubAnalysis.repositories[0].skills[0].technology, 'React');
+  const feedback = await request('/candidate-feedback', 'POST', 200, undefined, draft.token);
+  assert.equal(feedback.body.feedback.githubSuggestions[0], 'Опишите проект app и укажите свой реальный вклад.');
+  assert(!feedbackPrompt.includes('candidate@example.test'));
+  assert(!feedbackPrompt.includes('Кандидат Тестовый'));
+  assert(!feedbackPrompt.includes('+7 (999) 123-45-67'));
   await request('/public/invitations/lookup', 'POST', 404, { code: invitation.body.code });
   assert(!('resumeText' in draft.draft));
   await request('/draft', 'GET', 404);
@@ -146,17 +197,33 @@ test('keeps hiring private, saves applications once and leaves the decision to H
   const restored = await request('/draft', 'GET', 200, undefined, draft.token);
   assert.deepEqual(restored.body.draft.answers, [contradictoryAnswer]);
 
+  confirmResumeRequirement = true;
+  const confirmedResume = 'Пять лет коммерческого опыта разработки интерфейсов на React. Работал над продуктовыми проектами и поддерживал приложение.';
+  const confirmedDraft = await request('/analyze', 'POST', 201, {
+    ...candidate,
+    invitationCode: undefined,
+    resumeText: confirmedResume,
+    pdfBase64: undefined,
+    consent: true,
+  });
+  assert.equal(confirmedDraft.body.draft.analysis.criteria[0].status, 'confirmed');
+  assert.equal(confirmedDraft.body.draft.analysis.criteria[0].evidence, 'Пять лет коммерческого опыта разработки интерфейсов на React.');
+  assert.deepEqual(confirmedDraft.body.draft.analysis.questions, []);
+  confirmResumeRequirement = false;
+
   cookie = hrCookie;
   await request('/vacancies/' + vacancy.id, 'PUT', 200, { ...vacancyPayload, requiredCriteria: ['Обновлённое требование'] });
   cookie = '';
   const submitted = await request('/submit', 'POST', 201, { answers: [contradictoryAnswer] }, draft.token);
-  assert.deepEqual(Object.keys(submitted.body.receipt).sort(), ['decision', 'explanation', 'id']);
+  assert.deepEqual(Object.keys(submitted.body.receipt).sort(), ['candidateFeedback', 'decision', 'explanation', 'id']);
   assert.equal(submitted.body.receipt.decision, null);
+  assert.deepEqual(submitted.body.receipt.candidateFeedback, feedback.body.feedback);
   const id = submitted.body.receipt.id;
   assert.equal(db.getApplication(id)?.analysisStatus, 'pending');
   assert.equal(db.getApplication(id)?.githubAnalysis.repositories[0].skills[0].evidence, '"react":"^19.0.0"');
   assert.equal(db.getApplication(id)?.hasProfilePhoto, true);
   assert.equal(db.getApplication(id)?.hasResumePdf, true);
+  assert.deepEqual(db.getApplication(id)?.candidateFeedback, feedback.body.feedback);
   assert(!('resumePdfBase64' in db.getApplication(id)!));
   await request(`/applications/${id}/resume.pdf`, 'GET', 401);
   await request(`/applications/${id}/photo`, 'GET', 401);
@@ -181,6 +248,7 @@ test('keeps hiring private, saves applications once and leaves the decision to H
   cookie = '';
   const repeated = await request('/submit', 'POST', 200, { answers: [contradictoryAnswer] }, draft.token);
   assert.equal(repeated.body.receipt.id, id);
+  assert.deepEqual((await request('/candidate-feedback', 'POST', 200, undefined, draft.token)).body.feedback, feedback.body.feedback);
   assert.equal(evaluationCount, 1);
 
   finishEvaluation({ evidence: [{ criterionIndex: 0, status: 'confirmed', evidence: 'Я 5 лет работал с React.' }] });

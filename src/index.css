@@ -866,3 +866,67 @@ body { min-width: 320px; }
   .progress-step { gap: 5px; }
   .progress-step:not(:last-child)::after { left: 32px; }
 }
+
+.hh-import { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 9px; margin: 0 0 16px; padding: 12px; border: 1px solid #e7ece4; border-radius: 8px; background: #f8faf6; }
+.hh-import label { display: grid; min-width: 0; gap: 6px; color: #445044; font-size: 13px; font-weight: 600; }
+.hh-import input { width: 100%; min-width: 0; min-height: 42px; padding: 8px 10px; border: 1px solid #dfe6dc; border-radius: 6px; background: white; color: #344435; font-size: 14px; font-weight: 400; }
+.hh-import .button { min-height: 42px; white-space: nowrap; font-size: 13px; }
+.requirements-subtitle { margin: 4px 0 0; color: #7c8679; font-size: 12px; line-height: 1.45; }
+.structured-requirements { display: grid; gap: 7px; margin: 14px 0 0; padding: 13px 0 0; border-top: 1px solid #edf0ea; list-style: none; }
+.structured-requirements li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; align-items: baseline; }
+.structured-requirements strong { color: #435b42; font-size: 13px; }
+.structured-requirements li > span { color: #687962; font-size: 12px; }
+.structured-requirements small { grid-column: 1 / -1; color: #7b8377; font-size: 11px; line-height: 1.45; }
+.structured-requirements .requirement-needs-review { color: #8a6935; }
+.requirement-preview { display: grid; gap: 5px; padding: 11px; border: 1px solid #e6ece2; border-radius: 7px; background: #f8faf6; }
+.requirement-preview > strong { color: #4d634b; font-size: 13px; }
+.requirement-preview p { margin: 0; color: #5e6b5b; font-size: 13px; line-height: 1.45; }
+.requirement-preview p > span { font-weight: 700; }
+.requirement-preview small { color: #8a6935; font-size: 11px; }
+.candidate-feedback-card { display: grid; gap: 11px; margin: 14px 0; padding: 14px; border: 1px solid #e2eadf; border-radius: 8px; background: #f8faf6; }
+.candidate-feedback-heading { display: flex; align-items: flex-start; gap: 9px; }
+.candidate-feedback-heading > span { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border-radius: 9px; background: #eaf1e7; color: #61805f; }
+.candidate-feedback-heading h3 { margin: 0 0 3px; color: #3d523b; font: 650 15px 'Manrope', sans-serif; }
+.candidate-feedback-heading p { margin: 0; color: #788273; font-size: 12px; line-height: 1.45; }
+.candidate-feedback-card > .button { min-height: 42px; justify-self: start; font-size: 13px; }
+.candidate-feedback-content { display: grid; gap: 10px; }
+.candidate-feedback-content > p { margin: 0; color: #4f5c4c; font-size: 13px; line-height: 1.55; }
+.candidate-feedback-content > div { display: grid; gap: 4px; }
+.candidate-feedback-content strong { color: #52664e; font-size: 12px; }
+.candidate-feedback-content ul { display: grid; gap: 5px; margin: 0; padding-left: 19px; color: #5f6b5a; font-size: 12px; line-height: 1.5; }
+.candidate-feedback-card .form-alert { margin: 0; }
+.criteria-review { margin: 12px 0; }
+.criterion-review { gap: 9px; padding: 10px; }
+.criterion-review > span:last-child { min-width: 0; }
+.criterion-review strong { font-size: 13px; line-height: 1.4; }
+.criterion-review small { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.result-card .candidate-feedback-card { margin: 0 0 14px; }
+
+@media (max-width: 760px) {
+  .hh-import { grid-template-columns: minmax(0, 1fr); gap: 9px; padding: 11px; }
+  .hh-import label { font-size: 14px; }
+  .hh-import input { min-height: 46px; font-size: 16px; }
+  .hh-import .button { width: 100%; min-height: 46px; justify-self: stretch; font-size: 14px; }
+  .requirements-subtitle { font-size: 13px; }
+  .structured-requirements { gap: 9px; margin-top: 13px; padding-top: 12px; }
+  .structured-requirements strong { font-size: 14px; }
+  .structured-requirements li > span { font-size: 13px; }
+  .structured-requirements small { font-size: 12px; line-height: 1.5; }
+  .requirement-preview { padding: 12px; }
+  .requirement-preview > strong { font-size: 14px; }
+  .requirement-preview p { font-size: 14px; }
+  .candidate-feedback-card { gap: 12px; margin: 14px 0; padding: 14px; }
+  .candidate-feedback-heading { gap: 10px; }
+  .candidate-feedback-heading > span { width: 38px; height: 38px; flex-basis: 38px; }
+  .candidate-feedback-heading h3 { font-size: 16px; line-height: 1.35; }
+  .candidate-feedback-heading p { font-size: 13px; line-height: 1.5; }
+  .candidate-feedback-card > .button { width: 100%; min-height: 46px; justify-self: stretch; font-size: 14px; }
+  .candidate-feedback-content { gap: 12px; }
+  .candidate-feedback-content > p { font-size: 14px; line-height: 1.55; }
+  .candidate-feedback-content strong { font-size: 13px; }
+  .candidate-feedback-content ul { gap: 7px; font-size: 13px; line-height: 1.55; }
+  .criteria-review { gap: 8px; margin: 12px 0; }
+  .criterion-review { gap: 9px; padding: 10px; }
+  .criterion-review strong { font-size: 13px; }
+  .criterion-review small { font-size: 12px; line-height: 1.5; }
+}

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowUpRight, BriefcaseBusiness, Check, CheckCircle2, ChevronDown, Clock3, FileText, Globe2, Hash, Link2, LogOut, Pencil, Plus, Search, ShieldCheck, Users, X } from 'lucide-react';
-import type { HiringApplication, HiringDecision, HiringVacancy } from '../../hiring-types.ts';
+import { ArrowDownToLine, ArrowUpRight, BriefcaseBusiness, Check, CheckCircle2, ChevronDown, Clock3, FileText, Globe2, Hash, Link2, LogOut, Pencil, Plus, Search, ShieldCheck, Users, X } from 'lucide-react';
+import type { HiringApplication, HiringDecision, HiringVacancy, StructuredRequirement } from '../../hiring-types.ts';
 import { candidateLink, hiringRequest, HttpError } from '../hiring-client.ts';
 import { Brand, errorMessage, Feedback, Loading } from './HiringCommon.tsx';
 import { GitHubAnalysisView } from './GitHubAnalysisView.tsx';
@@ -252,11 +252,17 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
             <article className="hr-metric"><span>Отказ</span><strong>{counts('reject')}</strong><FileText className="metric-decoration warm-decoration" size={34} /></article>
           </section>
           <section className="requirements-panel">
-            <div className="requirements-heading"><h3>Требования к опыту</h3></div>
+            <div className="requirements-heading"><div><h3>Требования к опыту</h3><p className="requirements-subtitle">Нормализованный профиль для сопоставления с резюме</p></div></div>
             <div className="requirements-columns">
               <div><span className="criteria-label"><span className="required-dot" /> ОБЯЗАТЕЛЬНЫЕ</span><ul>{vacancy.requiredCriteria.map(criterion => <li key={criterion}>{criterion}</li>)}</ul></div>
               <div><span className="criteria-label"><span className="preferred-dot" /> ЖЕЛАТЕЛЬНЫЕ</span><ul>{vacancy.preferredCriteria.length ? vacancy.preferredCriteria.map(criterion => <li key={criterion}>{criterion}</li>) : <li className="muted-criterion">Не указаны</li>}</ul></div>
             </div>
+            {!!vacancy.structuredRequirements.length && <ul className="structured-requirements">
+              {vacancy.structuredRequirements.map((requirement, index) => <li key={`${requirement.sourceText}-${index}`}>
+                <strong>{requirement.technology}</strong>{requirement.minimumYears !== null && <span>от {requirement.minimumYears} лет</span>}
+                <small className={requirement.needsReview ? 'requirement-needs-review' : ''}>{requirement.sourceText}{requirement.needsReview ? ' · проверьте нормализацию' : ''}</small>
+              </li>)}
+            </ul>}
           </section>
           <section className="applications-panel">
             <div className="applications-heading">
@@ -301,11 +307,55 @@ function VacancyEditor({ vacancy, onClose, onSaved, onSignOut }: {
   onSignOut: () => void;
 }) {
   const [values, setValues] = useState(() => vacancyFormValues(vacancy));
+  const [hhUrl, setHHUrl] = useState('');
+  const [hhBusy, setHHBusy] = useState(false);
+  const [structuredPreview, setStructuredPreview] = useState<StructuredRequirement[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   function update(key: keyof VacancyFormValues, value: string) {
     setValues(current => ({ ...current, [key]: value }));
+    if (key === 'required') setStructuredPreview([]);
+  }
+
+  async function importFromHH() {
+    setError('');
+    setHHBusy(true);
+    try {
+      const result = await hiringRequest<{ vacancy: {
+        title: string;
+        companyName: string;
+        companyWebsite: string;
+        description: string;
+        location: string;
+        employmentType: string;
+        salaryRange: string;
+        requiredCriteria: string[];
+        preferredCriteria: string[];
+        structuredRequirements: StructuredRequirement[];
+      } }>(
+        '/vacancies/import-hh',
+        { method: 'POST', body: { url: hhUrl } },
+      );
+      const imported = result.vacancy;
+      setValues({
+        title: imported.title,
+        companyName: imported.companyName,
+        companyWebsite: imported.companyWebsite,
+        description: imported.description,
+        location: imported.location,
+        employmentType: imported.employmentType,
+        salaryRange: imported.salaryRange,
+        required: imported.requiredCriteria.join('\n'),
+        preferred: imported.preferredCriteria.join('\n'),
+      });
+      setStructuredPreview(imported.structuredRequirements);
+    } catch (requestError) {
+      if (requestError instanceof HttpError && requestError.status === 401) onSignOut();
+      else setError(errorMessage(requestError));
+    } finally {
+      setHHBusy(false);
+    }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -331,6 +381,12 @@ function VacancyEditor({ vacancy, onClose, onSaved, onSignOut }: {
     <form className="dialog vacancy-dialog" role="dialog" aria-modal="true" aria-labelledby="vacancy-editor-title" onSubmit={save} onKeyDown={event => { if (event.key === 'Escape' && !busy) onClose(); }}>
       <button type="button" className="dialog-close" aria-label="Закрыть" onClick={onClose} disabled={busy}><X size={19} /></button>
       <h2 id="vacancy-editor-title">{vacancy ? 'Редактировать вакансию' : 'Новая вакансия'}</h2>
+      <div className="hh-import">
+        <label>Автозаполнить с HeadHunter<input type="url" inputMode="url" placeholder="https://hh.ru/vacancy/123456789" value={hhUrl} onChange={event => setHHUrl(event.target.value)} /></label>
+        <button type="button" className="button button-outline" onClick={() => void importFromHH()} disabled={hhBusy || !hhUrl.trim()}>
+          <ArrowDownToLine size={15} />{hhBusy ? 'Загружаем вакансию…' : 'Загрузить с HH'}
+        </button>
+      </div>
       <label>Название вакансии<input autoFocus required maxLength={120} value={values.title} onChange={event => update('title', event.target.value)} /></label>
       <div className="field-pair">
         <label>Компания<input maxLength={120} value={values.companyName} onChange={event => update('companyName', event.target.value)} /></label>
@@ -346,6 +402,13 @@ function VacancyEditor({ vacancy, onClose, onSaved, onSignOut }: {
         <label>Обязательные требования<textarea required rows={3} placeholder="По одному требованию на строку" value={values.required} onChange={event => update('required', event.target.value)} /></label>
         <label>Желательные требования<textarea rows={3} placeholder="По одному требованию на строку" value={values.preferred} onChange={event => update('preferred', event.target.value)} /></label>
       </div>
+      {!!structuredPreview.length && <div className="requirement-preview">
+        <strong>Распознано для сопоставления</strong>
+        {structuredPreview.map((requirement, index) => <p key={`${requirement.sourceText}-${index}`}>
+          <span>{requirement.technology}</span>{requirement.minimumYears !== null && ` — от ${requirement.minimumYears} лет`}
+          {requirement.needsReview && <small> · проверьте</small>}
+        </p>)}
+      </div>}
       <Feedback error={error} />
       <div className="dialog-actions">
         <button type="button" className="button button-outline" onClick={onClose} disabled={busy}>Отмена</button>

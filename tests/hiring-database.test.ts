@@ -24,6 +24,13 @@ test('persists hiring vacancies and applications across database reopen', async 
     salaryRange: '150 000–220 000 ₽',
     requiredCriteria: ['Знание ROS2'],
     preferredCriteria: [],
+    structuredRequirements: [{
+      sourceText: 'Знание ROS2',
+      technology: 'ROS 2',
+      minimumYears: null,
+      question: 'Расскажите о ROS 2.',
+      needsReview: false,
+    }],
     createdAt: '2026-11-07T10:00:00.000Z',
     acceptingApplications: true,
   };
@@ -55,6 +62,7 @@ test('persists hiring vacancies and applications across database reopen', async 
         skills: [{ technology: 'React', level: 'working', evidence: '"react":"^19.0.0"' }],
       }],
     },
+    candidateFeedback: null,
     profilePhoto,
     hasProfilePhoto: true,
     hasResumePdf: true,
@@ -131,9 +139,11 @@ test('adds candidate profile fields to an existing SQLite database without losin
     assert.deepEqual(applications[0].profileLinks, []);
     assert.equal(applications[0].hasProfilePhoto, false);
     assert.equal(applications[0].hasResumePdf, false);
+    assert.equal(applications[0].candidateFeedback, null);
     assert.equal(migrated.getVacancy('old-vacancy')?.companyWebsite, '');
     assert.equal(migrated.getVacancy('old-vacancy')?.location, '');
     assert.equal(migrated.getVacancy('old-vacancy')?.acceptingApplications, true);
+    assert.deepEqual(migrated.getVacancy('old-vacancy')?.structuredRequirements, []);
     migrated.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -154,6 +164,7 @@ test('stores one-time candidate invitations and consumes them atomically with a 
     salaryRange: '',
     requiredCriteria: ['Опыт разработки'],
     preferredCriteria: [],
+    structuredRequirements: [],
     createdAt: new Date().toISOString(),
     acceptingApplications: true,
   };
