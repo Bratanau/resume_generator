@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowUpRight, BriefcaseBusiness, CheckCircle2, ChevronDown, Clock3, FileText, Globe2, Link2, LogOut, Pencil, Plus, Search, ShieldCheck, Users, X } from 'lucide-react';
+import { ArrowUpRight, BriefcaseBusiness, Check, CheckCircle2, ChevronDown, Clock3, FileText, Globe2, Hash, Link2, LogOut, Pencil, Plus, Search, ShieldCheck, Users, X } from 'lucide-react';
 import type { HiringApplication, HiringDecision, HiringVacancy } from '../../hiring-types.ts';
 import { candidateLink, hiringRequest, HttpError } from '../hiring-client.ts';
 import { Brand, errorMessage, Feedback, Loading } from './HiringCommon.tsx';
+import { GitHubAnalysisView } from './GitHubAnalysisView.tsx';
 
 type VacancyFormValues = {
   title: string;
@@ -40,6 +41,7 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState('');
   const [shareUrl, setShareUrl] = useState('');
+  const [candidateCode, setCandidateCode] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [loadingVacancies, setLoadingVacancies] = useState(true);
@@ -99,6 +101,7 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
     setSelectedId(id);
     setExpandedId('');
     setShareUrl('');
+    setCandidateCode('');
     setNotice('');
     setQuery('');
     setError('');
@@ -139,6 +142,38 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
       setNotice('Ссылка скопирована.');
     } catch {
       setNotice('Ссылка доступна в поле ниже.');
+    }
+  }
+
+  async function createCandidateCode() {
+    if (!vacancy) return;
+    setError('');
+    setCandidateCode('');
+    try {
+      const { code } = await hiringRequest<{ code: string }>(
+        '/vacancies/' + encodeURIComponent(vacancy.id) + '/invitations',
+        { method: 'POST' },
+      );
+      setCandidateCode(code);
+      try {
+        await navigator.clipboard.writeText(code);
+        setNotice('Одноразовый код скопирован. Отправьте его кандидату.');
+      } catch {
+        setNotice('Код готов. Скопируйте его из карточки ниже.');
+      }
+    } catch (requestError) {
+      if (requestError instanceof HttpError && requestError.status === 401) onSignOut();
+      else setError(errorMessage(requestError));
+    }
+  }
+
+  async function copyCandidateCode() {
+    if (!candidateCode) return;
+    try {
+      await navigator.clipboard.writeText(candidateCode);
+      setNotice('Код приглашения скопирован.');
+    } catch {
+      setNotice('Выделите и скопируйте код из карточки.');
     }
   }
 
@@ -199,10 +234,17 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
             <div className="vacancy-actions">
               <button type="button" className="button button-outline" onClick={() => setEditing(vacancy)}><Pencil size={14} /> Редактировать</button>
               <button type="button" className="button button-outline" onClick={() => void share(vacancy.id)}><Link2 size={14} /> Ссылка</button>
+              {vacancy.acceptingApplications && <button type="button" className="button button-outline" onClick={() => void createCandidateCode()}><Hash size={14} /> Код кандидату</button>}
               <button type="button" className="button button-outline" disabled={changingStatus} onClick={() => void toggleVacancy(!vacancy.acceptingApplications)}>{vacancy.acceptingApplications ? 'Закрыть приём' : 'Открыть приём'}</button>
             </div>
           </section>
           {shareUrl && <label className="share-field">Ссылка для соискателя<input readOnly value={shareUrl} onFocus={event => event.currentTarget.select()} /></label>}
+          {candidateCode && <div className="invitation-code-panel">
+            <span className="invitation-code-label"><Hash size={13} /> КОД ДЛЯ КАНДИДАТА</span>
+            <strong>{candidateCode}</strong>
+            <p>Одноразовый код · действует 30 дней. Кандидат введёт его на стартовом экране.</p>
+            <button type="button" className="button button-outline" onClick={() => void copyCandidateCode()}><Check size={14} /> Копировать код</button>
+          </div>}
           <section className="metric-grid" aria-label="Сводка по вакансии">
             <article className="hr-metric metric-green"><span>Всего откликов</span><strong>{listed.length}</strong><Users className="metric-decoration" size={34} /></article>
             <article className="hr-metric"><span>На рассмотрении</span><strong>{counts(null)}</strong><Clock3 className="metric-decoration" size={34} /></article>
@@ -320,7 +362,7 @@ function ApplicationCard({ application, open, onToggle, onReview, onSignOut }: {
   onReview: (item: HiringApplication) => void;
   onSignOut: () => void;
 }) {
-  const { id, candidateName, candidateRole, profileSummary, email, profileLinks, resumeText, evidence, questions, answers, reviewedAt, analysisStatus } = application;
+  const { id, candidateName, candidateRole, profileSummary, email, profileLinks, resumeText, evidence, questions, answers, reviewedAt, analysisStatus, hasProfilePhoto, hasResumePdf } = application;
   const decision = reviewedAt ? application.decision : null;
   const [choice, setChoice] = useState<HiringDecision | ''>(decision ?? '');
   const [explanation, setExplanation] = useState(reviewedAt ? application.explanation : '');
@@ -350,7 +392,11 @@ function ApplicationCard({ application, open, onToggle, onReview, onSignOut }: {
 
   return <article className="application-card">
     <button className="application-summary" aria-expanded={open} onClick={onToggle} type="button">
-      <span className="applicant-avatar">{candidateName.split(/\s+/u).slice(0, 2).map(part => part[0]).join('')}</span>
+      <span className={`applicant-avatar ${hasProfilePhoto ? 'avatar-with-photo' : ''}`}>
+        {hasProfilePhoto
+          ? <img src={`/api/hiring/applications/${encodeURIComponent(id)}/photo`} alt="" loading="lazy" />
+          : candidateName.split(/\s+/u).slice(0, 2).map(part => part[0]).join('')}
+      </span>
       <span className="applicant-main"><strong>{candidateName}</strong><small>{candidateRole || email}</small></span>
       <span className={`decision-badge decision-${decision ?? 'pending'}`}><i />{decision === 'advance' ? 'Следующий этап' : decision === 'reject' ? 'Отказ' : 'На рассмотрении'}</span>
       <ChevronDown className={open ? 'chevron-open' : ''} size={16} />
@@ -361,8 +407,18 @@ function ApplicationCard({ application, open, onToggle, onReview, onSignOut }: {
         <a href={'mailto:' + email}>{email}</a>
         {profileSummary && <p>{profileSummary}</p>}
         {!!profileLinks.length && <div className="applicant-links">{profileLinks.map(link => <a key={link.url} href={link.url} target="_blank" rel="noreferrer">{link.label} <ArrowUpRight size={12} /></a>)}</div>}
-        {resumeText && <details><summary>Читать резюме</summary><pre className="resume-extract">{resumeText}</pre></details>}
+        {hasResumePdf && <details className="applicant-resume">
+          <summary>Открыть оригинал PDF</summary>
+          <p><a href={`/api/hiring/applications/${encodeURIComponent(id)}/resume.pdf`} target="_blank" rel="noreferrer">Открыть PDF в новой вкладке <ArrowUpRight size={12} /></a></p>
+          <iframe
+            src={`/api/hiring/applications/${encodeURIComponent(id)}/resume.pdf`}
+            title={`Резюме в PDF: ${candidateName}`}
+            loading="lazy"
+          />
+        </details>}
+        {resumeText && <details className="applicant-resume"><summary>{hasResumePdf ? 'Показать распознанный текст' : 'Читать резюме'}</summary><pre className="resume-extract">{resumeText}</pre></details>}
       </section>
+      <GitHubAnalysisView report={application.githubAnalysis} />
       <section className="evaluation-panel">
         <h4>Материалы по требованиям</h4>
         <p className="analysis-status"><ShieldCheck size={15} />{analysisStatus === 'pending' ? 'ИИ готовит разбор.' : analysisStatus === 'manual_review' ? 'Доступна ручная проверка резюме и ответов.' : 'ИИ подобрал цитаты для проверки.'}</p>

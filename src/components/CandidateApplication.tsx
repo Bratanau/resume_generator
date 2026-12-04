@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Check, CheckCircle2, FileText, Loc
 import type { CandidateReceipt, HiringVacancy } from '../../hiring-types.ts';
 import { hiringRequest, HttpError, type CandidateState, type PublicDraft, type Session } from '../hiring-client.ts';
 import { Brand, errorMessage, Feedback, Loading } from './HiringCommon.tsx';
+import { GitHubAnalysisView } from './GitHubAnalysisView.tsx';
 
 type ResumeFile = { name: string; base64?: string; text?: string };
 
@@ -28,8 +29,12 @@ function rememberToken(key: string, value: string) {
   }
 }
 
-export function CandidateApplication({ vacancyId, session }: { vacancyId: string; session: Session }) {
+export function CandidateApplication({ vacancyId, invitationCode = '', session }: { vacancyId: string; invitationCode?: string; session: Session }) {
   const storageKey = 'cvision.application.' + vacancyId;
+  const savedInvitationCode = (() => {
+    try { return window.sessionStorage.getItem('cvision.invitation.' + vacancyId) ?? ''; } catch { return ''; }
+  })();
+  const inviteCode = invitationCode || savedInvitationCode;
   const [vacancy, setVacancy] = useState<HiringVacancy | null>(null);
   const [draft, setDraft] = useState<PublicDraft | null>(null);
   const [receipt, setReceipt] = useState<CandidateReceipt | null>(null);
@@ -121,10 +126,19 @@ export function CandidateApplication({ vacancyId, session }: { vacancyId: string
     try {
       const result = await hiringRequest<{ draft: PublicDraft; token: string }>('/analyze', {
         method: 'POST',
-        body: { vacancyId, candidateName: name, email, consent, resumeText: [resumeText, file?.text].filter(Boolean).join('\n\n'), pdfBase64: file?.base64 },
+        body: {
+          vacancyId,
+          invitationCode: inviteCode || undefined,
+          candidateName: name,
+          email,
+          consent,
+          resumeText: [resumeText, file?.text].filter(Boolean).join('\n\n'),
+          pdfBase64: file?.base64,
+        },
       });
       setToken(result.token);
       rememberToken(storageKey, result.token);
+      try { window.sessionStorage.removeItem('cvision.invitation.' + vacancyId); } catch { /* Optional recovery for page refreshes. */ }
       setDraft(result.draft);
       setResumeText('');
       setFile(null);
@@ -187,7 +201,7 @@ export function CandidateApplication({ vacancyId, session }: { vacancyId: string
   }
 
   return <div className="candidate-shell">
-    <header className="candidate-header"><Brand /><a className="return-hr" href="/">Для работодателя <ArrowUpRight size={13} /></a></header>
+    <header className="candidate-header"><Brand /><a className="return-hr" href="/">На главную <ArrowUpRight size={13} /></a></header>
     <main className="candidate-main">
       {loading ? <Loading label="Загружаем вакансию…" /> : !vacancy ? <section className="unavailable-card"><h1>Вакансия недоступна</h1><p>{error}</p></section> : <>
         <div className="job-intro">
@@ -222,6 +236,7 @@ export function CandidateApplication({ vacancyId, session }: { vacancyId: string
                 ? draft.analysis.summary || 'Ответы помогут работодателю оценить опыт по требованиям вакансии.'
                 : 'Доступны стандартные вопросы по требованиям вакансии. Ответы прочитает работодатель.'}</p>
             </div>
+            <GitHubAnalysisView report={draft.analysis.githubAnalysis} />
             {draft.answers.length ? <div className="chat-thread">
               {draft.analysis.questions.slice(0, index).map((question, position) => <div className="chat-turn" key={position}>
                 <div className="chat-question"><p>{question}</p></div><div className="chat-answer"><p>{draft.answers[position]}</p></div>
@@ -251,7 +266,11 @@ export function CandidateApplication({ vacancyId, session }: { vacancyId: string
             <label className="consent-row">
               <input type="checkbox" required checked={consent} onChange={event => setConsent(event.target.checked)} />
               <span className="custom-checkbox"><Check size={11} /></span>
-              <span>Согласен на обработку отклика и передачу материалов работодателю. {session.demoMode ? 'В демонстрации данные обрабатываются локально.' : 'Для разбора резюме и ответы могут передаваться сервису YandexGPT.'}</span>
+              <span>Согласен на обработку отклика и передачу материалов работодателю. {session.demoMode
+                ? session.githubAnalysisEnabled
+                  ? 'Для проверки демо используйте вымышленные данные: текст резюме и ответы, а также найденные публичные GitHub-файлы могут передаваться YandexGPT. Работодатель увидит загруженный PDF и извлечённую фотографию, если она есть. Приватные проекты не сканируются.'
+                  : 'В демо внешняя AI-обработка и сканирование GitHub выключены, пока не настроены ключи YandexGPT.'
+                : 'Текст резюме и ответы могут передаваться YandexGPT. При наличии GitHub-ссылок будут прочитаны публичные файлы репозиториев и переданы YandexGPT для анализа. Работодатель получит исходный PDF и извлечённую фотографию, если они есть. Приватные проекты не сканируются.'}</span>
             </label>
             <Feedback error={error} />
             <button type="submit" className="button button-primary candidate-submit" disabled={busy || fileBusy}>{busy ? 'Готовим вопросы…' : 'Продолжить'} <ArrowRight size={15} /></button>
@@ -260,7 +279,7 @@ export function CandidateApplication({ vacancyId, session }: { vacancyId: string
         </>}
         <footer className="candidate-footer">
           <details className="privacy-disclosure"><summary><LockKeyhole size={13} /> Как обрабатываются данные</summary>
-            <p>Черновик хранится до 24 часов, отправленный отклик — {session.retentionDays} дней. Работодатель получает контакт, текст резюме и ответы. Для просмотра статуса вернитесь к ссылке в той же вкладке браузера.</p>
+            <p>Черновик хранится до 24 часов, отправленный отклик — {session.retentionDays} дней. Работодатель получает контакт, текст и исходный PDF резюме, ответы и фотографию из PDF, если её удалось извлечь. Для просмотра статуса вернитесь к ссылке в той же вкладке браузера.</p>
           </details>
         </footer>
       </>}

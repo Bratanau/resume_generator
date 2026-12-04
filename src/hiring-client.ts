@@ -1,6 +1,6 @@
 import type { CandidateReceipt, ResumeAnalysis } from '../hiring-types.ts';
 
-export type Session = { authenticated: boolean; demoMode: boolean; retentionDays: number };
+export type Session = { authenticated: boolean; demoMode: boolean; githubAnalysisEnabled: boolean; retentionDays: number };
 export type PublicDraft = { candidateName: string; analysis: ResumeAnalysis; answers: string[] };
 export type CandidateState = { draft: PublicDraft; receipt?: never } | { receipt: CandidateReceipt; draft?: never };
 

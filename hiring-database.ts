@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import initSqlJs, { type Database as SqlDatabase, type SqlJsStatic } from 'sql.js';
+import { emptyGitHubAnalysis } from './github-analysis.ts';
 import type { AnalysisStatus, CandidateDraft, DraftPayload, HiringApplication, HiringDecision, HiringEvidence, HiringVacancy } from './hiring-types.ts';
 
 export type { HiringApplication, HiringVacancy } from './hiring-types.ts';
@@ -27,7 +28,9 @@ const applicationSchema = `
     profile_summary TEXT NOT NULL DEFAULT '',
     resume_text TEXT NOT NULL DEFAULT '',
     profile_links_json TEXT NOT NULL DEFAULT '[]',
+    github_analysis_json TEXT NOT NULL DEFAULT '{"status":"not_found","summary":"","message":"","repositories":[]}',
     profile_photo TEXT NOT NULL DEFAULT '',
+    resume_pdf_base64 TEXT NOT NULL DEFAULT '',
     analysis_status TEXT NOT NULL DEFAULT 'manual_review',
     reviewed_at TEXT NOT NULL DEFAULT '',
     consent_at TEXT NOT NULL DEFAULT ''
@@ -61,7 +64,9 @@ function applicationFromRow(row: Row): HiringApplication {
     profileSummary: String(row.profile_summary),
     resumeText: String(row.resume_text),
     profileLinks: JSON.parse(String(row.profile_links_json)),
-    profilePhoto: String(row.profile_photo),
+    githubAnalysis: JSON.parse(String(row.github_analysis_json ?? JSON.stringify(emptyGitHubAnalysis()))),
+    hasProfilePhoto: Boolean(row.profile_photo && String(row.profile_photo)),
+    hasResumePdf: Boolean(row.resume_pdf_base64 && String(row.resume_pdf_base64)),
     questions: JSON.parse(String(row.questions_json)),
     answers: JSON.parse(String(row.answers_json)),
     decision: row.decision as HiringDecision | null,
@@ -124,7 +129,10 @@ export class HiringDatabase {
         this.database.run(applicationSchema);
       } else if (!columns.some(row => row.name === 'reviewed_at')) {
         const previousColumns = new Set(columns.map(row => row.name));
-        const optionalFields = ['candidate_role', 'profile_summary', 'resume_text', 'profile_links_json', 'profile_photo']
+        const optionalFields = [
+          'candidate_role', 'profile_summary', 'resume_text', 'profile_links_json',
+          'github_analysis_json', 'profile_photo', 'resume_pdf_base64',
+        ]
           .filter(column => previousColumns.has(column));
         const fields = [
           'id', 'vacancy_id', 'candidate_name', 'email', 'questions_json', 'answers_json',
@@ -135,6 +143,13 @@ export class HiringDatabase {
           ${applicationSchema}
           INSERT INTO applications (${fields}) SELECT ${fields} FROM applications_before_mvp;
           DROP TABLE applications_before_mvp;`);
+      }
+      const applicationColumns = new Set(this.rows('PRAGMA table_info(applications)').map(row => row.name));
+      if (!applicationColumns.has('github_analysis_json')) {
+        this.database.run(`ALTER TABLE applications ADD COLUMN github_analysis_json TEXT NOT NULL DEFAULT '{"status":"not_found","summary":"","message":"","repositories":[]}'`);
+      }
+      if (!applicationColumns.has('resume_pdf_base64')) {
+        this.database.run("ALTER TABLE applications ADD COLUMN resume_pdf_base64 TEXT NOT NULL DEFAULT ''");
       }
 
       this.database.run(`
@@ -148,6 +163,14 @@ export class HiringDatabase {
           expires_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS draft_expiry ON application_drafts(expires_at);
+        CREATE TABLE IF NOT EXISTS candidate_invitations (
+          code_hash TEXT PRIMARY KEY,
+          vacancy_id TEXT NOT NULL REFERENCES vacancies(id),
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          used_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS invitation_vacancy ON candidate_invitations(vacancy_id, created_at DESC);
         UPDATE applications SET analysis_status = 'manual_review' WHERE analysis_status = 'pending';
       `);
     });
@@ -204,6 +227,33 @@ export class HiringDatabase {
     return row && applicationFromRow(row);
   }
 
+  getResumePdfBase64(id: string): string | undefined {
+    const row = this.rows('SELECT resume_pdf_base64 FROM applications WHERE id = ?', [id])[0];
+    const value = row?.resume_pdf_base64;
+    return typeof value === 'string' && value ? value : undefined;
+  }
+
+  getApplicationPhoto(id: string): string | undefined {
+    const row = this.rows('SELECT profile_photo FROM applications WHERE id = ?', [id])[0];
+    const value = row?.profile_photo;
+    return typeof value === 'string' && value ? value : undefined;
+  }
+
+  insertInvitation(vacancyId: string, codeHash: string, createdAt: string, expiresAt: string): void {
+    this.change(() => this.database.run(
+      'INSERT INTO candidate_invitations (code_hash, vacancy_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+      [codeHash, vacancyId, createdAt, expiresAt],
+    ));
+  }
+
+  getInvitation(codeHash: string, now: string): { vacancyId: string } | undefined {
+    const row = this.rows(
+      'SELECT vacancy_id FROM candidate_invitations WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?',
+      [codeHash, now],
+    )[0];
+    return row ? { vacancyId: String(row.vacancy_id) } : undefined;
+  }
+
   insertApplication(application: HiringApplication): void {
     this.change(() => this.writeApplication(application));
   }
@@ -213,22 +263,33 @@ export class HiringDatabase {
       INSERT INTO applications (
         id, vacancy_id, candidate_name, email, questions_json, answers_json, decision, explanation, evidence_json,
         submitted_at, duration_seconds, candidate_role, profile_summary, resume_text, profile_links_json,
-        profile_photo, analysis_status, reviewed_at, consent_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        github_analysis_json, profile_photo, resume_pdf_base64, analysis_status, reviewed_at, consent_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       application.id, application.vacancyId, application.candidateName, application.email,
       JSON.stringify(application.questions), JSON.stringify(application.answers),
       application.decision, application.explanation, JSON.stringify(application.evidence),
       application.submittedAt, application.durationSeconds, application.candidateRole, application.profileSummary,
-      application.resumeText, JSON.stringify(application.profileLinks), application.profilePhoto,
-      application.analysisStatus, application.reviewedAt, application.consentAt,
+      application.resumeText, JSON.stringify(application.profileLinks),
+      JSON.stringify(application.githubAnalysis ?? emptyGitHubAnalysis()), application.profilePhoto ?? '',
+      application.resumePdfBase64 ?? '', application.analysisStatus, application.reviewedAt, application.consentAt,
     ]);
   }
 
-  saveDraft(draft: CandidateDraft): void {
-    this.change(() => this.database.run(`
-      INSERT INTO application_drafts (id, token_hash, vacancy_id, payload_json, expires_at) VALUES (?, ?, ?, ?, ?)
-    `, [draft.id, draft.tokenHash, draft.vacancyId, JSON.stringify(draft.payload), draft.expiresAt]));
+  saveDraft(draft: CandidateDraft, invitationCodeHash?: string): boolean {
+    return this.change(() => {
+      if (invitationCodeHash) {
+        this.database.run(
+          'UPDATE candidate_invitations SET used_at = ? WHERE code_hash = ? AND vacancy_id = ? AND used_at IS NULL AND expires_at > ?',
+          [new Date().toISOString(), invitationCodeHash, draft.vacancyId, new Date().toISOString()],
+        );
+        if (this.database.getRowsModified() !== 1) return false;
+      }
+      this.database.run(`
+        INSERT INTO application_drafts (id, token_hash, vacancy_id, payload_json, expires_at) VALUES (?, ?, ?, ?, ?)
+      `, [draft.id, draft.tokenHash, draft.vacancyId, JSON.stringify(draft.payload), draft.expiresAt]);
+      return true;
+    });
   }
 
   getDraft(tokenHash: string, now: string): CandidateDraft | undefined {

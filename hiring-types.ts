@@ -1,4 +1,5 @@
 import type { CandidateLink } from './candidate-profile.ts';
+import type { GitHubAnalysis } from './github-analysis.ts';
 
 export type HiringVacancy = {
   id: string;
@@ -33,7 +34,11 @@ export type HiringApplication = {
   profileSummary: string;
   resumeText: string;
   profileLinks: CandidateLink[];
-  profilePhoto: string;
+  githubAnalysis: GitHubAnalysis;
+  profilePhoto?: string;
+  hasProfilePhoto: boolean;
+  hasResumePdf: boolean;
+  resumePdfBase64?: string;
   questions: string[];
   answers: string[];
   decision: HiringDecision | null;
@@ -52,6 +57,7 @@ export type ResumeAnalysis = {
   criteria: HiringEvidence[];
   questions: string[];
   assisted: boolean;
+  githubAnalysis: GitHubAnalysis;
 };
 
 export type DraftPayload = {
@@ -59,6 +65,8 @@ export type DraftPayload = {
   candidateName: string;
   email: string;
   resumeText: string;
+  resumePdfBase64?: string;
+  profilePhoto?: string;
   consentAt: string;
   analysis: ResumeAnalysis;
   answers: string[];

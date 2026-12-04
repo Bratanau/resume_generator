@@ -3,12 +3,16 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import initSqlJs from 'sql.js';
 import { HiringDatabase, type HiringApplication, type HiringVacancy } from '../hiring-database.ts';
+import { emptyGitHubAnalysis } from '../github-analysis.ts';
 
 test('persists hiring vacancies and applications across database reopen', async () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'cvision-sqlite-'));
   const databasePath = path.join(directory, 'test.sqlite');
+  const profilePhoto = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jAykAAAAASUVORK5CYII=';
+  const resumePdfBase64 = Buffer.from('%PDF-1.7\nresume').toString('base64');
   const vacancy: HiringVacancy = {
     id: 'vacancy-1',
     title: 'Инженер БПЛА',
@@ -32,7 +36,29 @@ test('persists hiring vacancies and applications across database reopen', async 
     profileSummary: 'Опыт разработки ПО и работы с ROS2.',
     resumeText: 'Резюме: инженер БПЛА, GitHub: github.com/candidate.',
     profileLinks: [{ label: 'GitHub', url: 'https://github.com/candidate' }],
-    profilePhoto: 'data:image/png;base64,aGVsbG8=',
+    githubAnalysis: {
+      status: 'analyzed',
+      summary: 'Публичный проект с React.',
+      message: '',
+      repositories: [{
+        name: 'resume-app',
+        url: 'https://github.com/candidate/resume-app',
+        summary: 'Клиентское приложение.',
+        defaultBranch: 'main',
+        stars: 4,
+        updatedAt: '2026-11-07T10:00:00.000Z',
+        languages: [{ name: 'TypeScript', share: 100 }],
+        architecture: [],
+        practices: [{ name: 'Компонентная архитектура', evidence: 'React components are composed from modules.' }],
+        engineeringSignals: [],
+        verificationQuestions: [],
+        skills: [{ technology: 'React', level: 'working', evidence: '"react":"^19.0.0"' }],
+      }],
+    },
+    profilePhoto,
+    hasProfilePhoto: true,
+    hasResumePdf: true,
+    resumePdfBase64,
     questions: ['Сколько лет опыта?'],
     answers: ['7 лет опыта'],
     decision: 'advance',
@@ -56,7 +82,13 @@ test('persists hiring vacancies and applications across database reopen', async 
 
     const secondOpen = await HiringDatabase.open(databasePath);
     assert.deepEqual(secondOpen.getVacancy(vacancy.id), updatedVacancy);
-    assert.deepEqual(secondOpen.listApplications(vacancy.id), [application]);
+    const storedApplication = secondOpen.listApplications(vacancy.id)[0];
+    const expectedApplication = { ...application };
+    delete expectedApplication.profilePhoto;
+    delete expectedApplication.resumePdfBase64;
+    assert.deepEqual(storedApplication, expectedApplication);
+    assert.equal(secondOpen.getApplicationPhoto(application.id), profilePhoto);
+    assert.equal(secondOpen.getResumePdfBase64(application.id), resumePdfBase64);
     secondOpen.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -97,10 +129,71 @@ test('adds candidate profile fields to an existing SQLite database without losin
     assert.equal(applications[0].reviewedAt, '');
     assert.equal(applications[0].analysisStatus, 'manual_review');
     assert.deepEqual(applications[0].profileLinks, []);
+    assert.equal(applications[0].hasProfilePhoto, false);
+    assert.equal(applications[0].hasResumePdf, false);
     assert.equal(migrated.getVacancy('old-vacancy')?.companyWebsite, '');
     assert.equal(migrated.getVacancy('old-vacancy')?.location, '');
     assert.equal(migrated.getVacancy('old-vacancy')?.acceptingApplications, true);
     migrated.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('stores one-time candidate invitations and consumes them atomically with a draft', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'cvision-invitation-'));
+  const databasePath = path.join(directory, 'invitation.sqlite');
+  const vacancy: HiringVacancy = {
+    id: 'invite-vacancy',
+    title: 'Инженер',
+    companyName: 'Компания',
+    companyWebsite: '',
+    description: 'Описание',
+    location: '',
+    employmentType: '',
+    salaryRange: '',
+    requiredCriteria: ['Опыт разработки'],
+    preferredCriteria: [],
+    createdAt: new Date().toISOString(),
+    acceptingApplications: true,
+  };
+  const codeHash = createHash('sha256').update('12345678').digest('hex');
+  try {
+    const database = await HiringDatabase.open(databasePath);
+    database.seedVacancy(vacancy);
+    const now = new Date();
+    database.insertInvitation(vacancy.id, codeHash, now.toISOString(), new Date(now.getTime() + 86400_000).toISOString());
+    assert.deepEqual(database.getInvitation(codeHash, now.toISOString()), { vacancyId: vacancy.id });
+
+    const payload = {
+      vacancy,
+      candidateName: 'Кандидат',
+      email: 'candidate@example.test',
+      resumeText: 'Резюме кандидата',
+      consentAt: now.toISOString(),
+      analysis: {
+        candidateRole: '',
+        summary: '',
+        criteria: [],
+        questions: [],
+        assisted: false,
+        githubAnalysis: emptyGitHubAnalysis(),
+      },
+      answers: [],
+    };
+    const firstDraft = {
+      id: 'invite-draft-1',
+      tokenHash: 'first-token-hash',
+      vacancyId: vacancy.id,
+      payload,
+      expiresAt: new Date(now.getTime() + 86400_000).toISOString(),
+    };
+    assert.equal(database.saveDraft(firstDraft, codeHash), true);
+    assert.equal(database.getInvitation(codeHash, now.toISOString()), undefined);
+    assert.equal(database.saveDraft({ ...firstDraft, id: 'invite-draft-2', tokenHash: 'second-token-hash' }, codeHash), false);
+    assert.equal(database.getDraft('first-token-hash', now.toISOString())?.id, 'invite-draft-1');
+    assert.equal(database.getDraft('second-token-hash', now.toISOString()), undefined);
+    database.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -16,7 +16,7 @@
 }
 
 * { box-sizing: border-box; }
-body { min-width: 360px; min-height: 100vh; margin: 0; }
+body { min-width: 320px; min-height: 100vh; margin: 0; }
 button, input, textarea { font: inherit; }
 button { color: inherit; }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #aac9ad; outline-offset: 2px; }
@@ -488,6 +488,34 @@ body { min-width: 320px; }
 .evidence-list, .answer-list { display: grid; gap: 10px; padding: 0; margin-top: 10px; list-style: none; }
 .evidence-list strong, .answer-list dt { color: #3c4e3b; font-size: 13px; font-weight: 600; }
 .evidence-list li, .answer-list div { overflow-wrap: anywhere; }
+.github-analysis { min-width: 0; padding: 13px; border: 1px solid #e7ece4; border-radius: 7px; background: #fcfdfa; }
+.github-analysis > h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; color: #344435; font-size: 14px; }
+.github-analysis > h3 svg { flex: 0 0 auto; color: #55795a; }
+.github-analysis-summary, .github-analysis-message, .github-analysis-disclaimer { margin: 7px 0; color: #566450; font-size: 12px; line-height: 1.5; }
+.github-analysis-message { color: #805f38; }
+.github-analysis-disclaimer { color: #81877e; font-size: 11px; }
+.github-repositories { display: grid; gap: 9px; }
+.github-repository { min-width: 0; padding-top: 8px; border-top: 1px solid #edf0ea; }
+.github-repository h4 { margin: 0; font-size: 12px; }
+.github-repository h4 a { display: inline-flex; align-items: center; gap: 3px; color: #3c6747; text-decoration: none; }
+.github-repository > p { margin: 5px 0; color: #566450; font-size: 12px; }
+.github-repo-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.github-repo-meta > span { padding: 3px 6px; border-radius: 4px; background: #f0f4ee; color: #64745f; font-size: 10px; }
+.github-skill-list, .github-practices { display: grid; gap: 5px; margin-top: 8px; }
+.github-skill-list > strong, .github-practices > strong { color: #556450; font-size: 11px; }
+.github-skill { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.github-skill > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: #465744; font-size: 11px; }
+.github-skill small { color: #81877e; font-size: 10px; }
+.github-skill q { color: #70786c; font-size: 10px; line-height: 1.45; }
+.github-practices ul { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.github-practices li { padding: 4px 6px; border: 1px solid #edf0e9; border-radius: 4px; background: #fff; color: #566450; font-size: 10px; }
+.github-practices li q { display: block; margin-top: 3px; color: #70786c; font-size: 9px; }
+.github-followups { margin-top: 9px; }
+.github-followups > strong { color: #556450; font-size: 11px; }
+.github-followups ol { display: grid; gap: 4px; margin: 5px 0 0; padding-left: 18px; color: #566450; font-size: 10px; line-height: 1.45; }
+.applicant-resume > p { display: flex; margin: 7px 0; }
+.applicant-resume > p a { display: inline-flex; align-items: center; gap: 4px; color: #3c6747; text-decoration: none; }
+.applicant-resume iframe { display: block; width: 100%; height: 70vh; min-height: 420px; border: 1px solid #e4e9e1; border-radius: 5px; background: white; }
 .answer-list { border: 0; }
 .answer-list > div { margin: 0; }
 .answer-list dd { margin: 3px 0 0; }
@@ -517,6 +545,11 @@ body { min-width: 320px; }
 .candidate-card .candidate-submit { min-height: 42px; }
 .chat-question > span { color: #4d694c; font-size: 11px; }
 .chat-question > p, .chat-answer > p { font-size: 15px; overflow-wrap: anywhere; }
+.github-analysis-summary, .github-analysis-message, .github-repository > p { font-size: 13px; }
+.github-analysis-disclaimer { font-size: 11px; }
+.github-repository h4 { font-size: 14px; }
+.github-repository > p, .github-skill > span, .github-practices li { font-size: 12px; }
+.github-skill q { font-size: 11px; }
 .privacy-disclosure { max-width: 570px; }
 .privacy-disclosure > summary { color: #4a694c; font-size: 13px; }
 .privacy-disclosure svg { display: inline; vertical-align: middle; }
@@ -543,4 +576,293 @@ body { min-width: 320px; }
   .candidate-header { padding-inline: 16px; }
   .question-footer .candidate-submit { min-width: 0; }
   .question-footer .text-button { flex: 0 1 auto; }
+}
+
+.entry-shell { min-height: 100vh; min-height: 100dvh; overflow: hidden; background: radial-gradient(ellipse at 78% 16%, #e8efe2 0, transparent 33%), #f7f8f5; }
+.entry-header { display: flex; height: 70px; align-items: center; justify-content: space-between; padding: 0 max(24px, calc((100vw - 1060px) / 2)); border-bottom: 1px solid rgb(226 232 222 / 75%); background: rgb(255 255 255 / 72%); }
+.entry-header .brand { font-size: 21px; }
+.entry-status { display: flex; align-items: center; gap: 7px; color: #788477; font-size: 11px; }
+.entry-status i { width: 7px; height: 7px; border-radius: 50%; background: #81a17f; box-shadow: 0 0 0 4px #e8f0e5; }
+.entry-content { width: min(950px, calc(100% - 48px)); margin: 0 auto; padding: clamp(54px, 9vh, 105px) 0 28px; }
+.entry-eyebrow { display: flex; align-items: center; gap: 9px; color: #7d8b7b; font-size: 10px; font-weight: 700; letter-spacing: 1.15px; }
+.entry-eyebrow > span { width: 20px; height: 1px; background: #739176; }
+.entry-content > h1 { margin: 20px 0 12px; color: #263228; font: 750 clamp(44px, 6vw, 72px)/1.07 'Manrope', sans-serif; letter-spacing: -3.2px; }
+.entry-content > h1 > span { color: #78977b; }
+.entry-lead { max-width: 510px; margin: 0; color: #737e72; font-size: 16px; line-height: 1.7; }
+.entry-roles { display: grid; max-width: 620px; gap: 10px; margin-top: 32px; }
+.entry-role-card { display: flex; min-height: 84px; align-items: center; gap: 15px; padding: 15px 17px; border: 1px solid #e1e8dd; border-radius: 13px; background: rgb(255 255 255 / 89%); box-shadow: 0 6px 25px rgb(34 53 36 / 4%); color: #42513f; cursor: pointer; text-align: left; transition: transform .16s, border-color .16s, box-shadow .16s; }
+.entry-role-card:hover { transform: translateY(-2px); border-color: #b7cbb4; box-shadow: 0 10px 28px rgb(34 53 36 / 8%); }
+.entry-role-card > svg { flex: 0 0 18px; margin-left: auto; color: #82927d; }
+.entry-role-recruiter { border-color: #cdddc9; background: #f5f8f2; }
+.entry-role-icon { display: grid; width: 43px; height: 43px; flex: 0 0 43px; place-items: center; border-radius: 12px; background: #e7efe4; color: #567653; }
+.entry-role-icon-candidate { background: #f0eee4; color: #8d805b; }
+.entry-role-copy { display: grid; gap: 4px; }
+.entry-role-copy strong { color: #364333; font: 650 16px 'Manrope', sans-serif; }
+.entry-role-copy small { color: #818a7d; font-size: 12px; }
+.entry-code-card { max-width: 620px; margin-top: 26px; padding: 21px; border: 1px solid #e1e8dd; border-radius: 13px; background: white; box-shadow: 0 6px 25px rgb(34 53 36 / 4%); }
+.entry-back { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: transparent; color: #778477; cursor: pointer; font-size: 12px; }
+.entry-code-title { display: flex; align-items: center; gap: 11px; margin: 19px 0 17px; }
+.entry-code-title > span { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 10px; background: #edf3ea; color: #668464; }
+.entry-code-title h2 { margin: 0 0 3px; color: #364333; font: 650 18px 'Manrope', sans-serif; }
+.entry-code-title p { margin: 0; color: #7f887d; font-size: 12px; }
+.entry-code-card > label { display: block; margin-bottom: 7px; color: #657160; font-size: 12px; font-weight: 600; }
+.entry-code-input { width: 100%; height: 55px; padding: 0 14px; border: 1px solid #dfe6dc; border-radius: 8px; background: #fcfdfa; color: #40563e; font: 700 24px 'Manrope', sans-serif; letter-spacing: 9px; text-align: center; }
+.entry-code-input::placeholder { color: #c6d0c3; }
+.entry-continue { width: 100%; min-height: 46px; margin-top: 11px; font-size: 14px; }
+.entry-code-note { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; color: #808a7b; font-size: 11px; }
+.entry-code-note svg { flex: 0 0 auto; color: #7b9978; }
+.entry-trust { display: flex; flex-wrap: wrap; gap: 11px 22px; margin-top: 32px; color: #798579; font-size: 11px; }
+.entry-trust > span { display: flex; align-items: center; gap: 6px; }
+.entry-trust svg { color: #7f9d7e; }
+.entry-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 63px; padding-top: 14px; border-top: 1px solid #e5eae2; color: #889186; font-size: 10px; }
+.entry-footer > span { color: #9ba298; }
+.invitation-code-panel { display: grid; justify-items: start; gap: 9px; margin-top: 10px; padding: 14px; border: 1px solid #dfe9db; border-radius: 8px; background: #f5f9f2; }
+.invitation-code-label { display: inline-flex; align-items: center; gap: 5px; color: #71876e; font-size: 10px; font-weight: 700; letter-spacing: .65px; }
+.invitation-code-panel > strong { color: #355a3b; font: 750 30px 'Manrope', sans-serif; letter-spacing: 5px; }
+.invitation-code-panel > p { margin: 0; color: #788576; font-size: 11px; line-height: 1.5; }
+.telegram-mini-app .entry-header { padding-top: env(safe-area-inset-top); }
+.telegram-mini-app .entry-content { padding-bottom: max(28px, env(safe-area-inset-bottom)); }
+
+@media (max-width: 760px) {
+  .entry-header { height: 58px; padding: 0 17px; }
+  .entry-status { font-size: 9px; }
+  .entry-content { width: calc(100% - 34px); padding-top: 47px; }
+  .entry-content > h1 { margin-top: 15px; font-size: clamp(42px, 12vw, 58px); letter-spacing: -2.4px; }
+  .entry-lead { max-width: 430px; font-size: 14px; }
+  .entry-roles { gap: 9px; margin-top: 25px; }
+  .entry-role-card { min-height: 76px; gap: 11px; padding: 12px; border-radius: 11px; }
+  .entry-role-icon { width: 39px; height: 39px; flex-basis: 39px; }
+  .entry-role-copy strong { font-size: 14px; }
+  .entry-role-copy small { max-width: 230px; font-size: 11px; line-height: 1.4; }
+  .entry-code-card { margin-top: 20px; padding: 17px 14px; }
+  .entry-code-title h2 { font-size: 17px; }
+  .entry-code-title p { font-size: 11px; line-height: 1.5; }
+  .entry-trust { display: grid; gap: 9px; margin-top: 24px; font-size: 11px; }
+  .entry-footer { margin-top: 42px; font-size: 9px; }
+  .invitation-code-panel > strong { font-size: 28px; }
+  .telegram-mini-app .entry-header { height: calc(58px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
+  .telegram-mini-app .entry-content { padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 380px) {
+  .entry-header { padding-inline: 12px; }
+  .entry-status { font-size: 8px; }
+  .entry-content { width: calc(100% - 26px); }
+  .entry-content > h1 { font-size: 40px; }
+  .entry-role-card { gap: 8px; padding-inline: 9px; }
+  .entry-role-copy small { font-size: 10px; }
+}
+
+@media (max-width: 760px) {
+  .entry-header { min-height: 60px; padding-inline: 16px; }
+  .entry-header .brand { font-size: 20px; }
+  .entry-status { gap: 6px; font-size: 11px; }
+  .entry-content { width: calc(100% - 36px); padding-top: 30px; padding-bottom: 24px; }
+  .entry-eyebrow { gap: 7px; font-size: 11px; letter-spacing: .8px; }
+  .entry-content > h1 { margin: 15px 0 11px; font-size: clamp(38px, 9vw, 46px); line-height: 1.08; letter-spacing: -1.8px; }
+  .entry-lead { max-width: 480px; font-size: 15px; line-height: 1.55; }
+  .entry-roles { gap: 10px; margin-top: 22px; }
+  .entry-role-card { min-height: 74px; gap: 12px; padding: 12px; border-radius: 11px; }
+  .entry-role-icon { width: 42px; height: 42px; flex-basis: 42px; }
+  .entry-role-copy { gap: 3px; }
+  .entry-role-copy strong { font-size: 15px; }
+  .entry-role-copy small { max-width: none; font-size: 12px; line-height: 1.4; }
+  .entry-code-card { margin-top: 18px; padding: 18px 16px; }
+  .entry-back { min-height: 40px; font-size: 13px; }
+  .entry-code-title h2 { font-size: 19px; }
+  .entry-code-title p { font-size: 13px; }
+  .entry-code-card > label { font-size: 14px; }
+  .entry-code-input { height: 52px; font-size: 23px; }
+  .entry-continue { min-height: 48px; font-size: 15px; }
+  .entry-code-note { font-size: 12px; line-height: 1.45; }
+  .entry-trust { gap: 9px; margin-top: 22px; font-size: 12px; }
+  .entry-footer { margin-top: 28px; padding-top: 12px; font-size: 11px; }
+
+  .candidate-header { height: 60px; padding-inline: 16px; }
+  .candidate-header > .brand { gap: 7px; font-size: 20px; }
+  .candidate-header .brand-symbol { width: 22px; height: 22px; }
+  .candidate-header-note { display: none; }
+  .return-hr { min-height: 44px; font-size: 12px; }
+  .candidate-main { width: calc(100% - 32px); padding-top: 22px; padding-bottom: 16px; }
+  .job-intro { padding-inline: 0; }
+  .job-company { gap: 7px; font-size: 12px; }
+  .job-vacancy-meta { gap: 7px; margin-top: 10px; }
+  .job-vacancy-meta > span { padding: 6px 9px; font-size: 12px; }
+  .job-intro h1 { margin: 9px 0 7px; font-size: 27px; line-height: 1.2; letter-spacing: -.5px; }
+  .job-intro > p { font-size: 15px; line-height: 1.55; }
+  .job-expectations { gap: 8px 12px; margin-top: 13px; }
+  .job-expectations > span { font-size: 12px; }
+  .public-criteria { margin-top: 15px; }
+  .public-criteria > span { font-size: 11px; }
+  .public-criteria > div { gap: 7px; margin-top: 8px; }
+  .public-criteria > div > span { gap: 6px; padding: 7px 9px; font-size: 12px; line-height: 1.4; }
+  .public-criteria > p { font-size: 12px; line-height: 1.5; }
+  .candidate-progress { gap: 2px; margin: 20px 0 12px; }
+  .progress-step { gap: 7px; }
+  .progress-step > span { width: 29px; height: 29px; flex-basis: 29px; font-size: 12px; }
+  .progress-step:not(:last-child)::after { top: 14px; right: 7px; left: 36px; }
+  .progress-step > small { padding-right: 4px; font-size: 11px; }
+  .candidate-card { padding: 20px 17px; border-radius: 10px; }
+  .card-title { margin-bottom: 17px; }
+  .card-title h2 { font-size: 21px; line-height: 1.3; letter-spacing: -.35px; }
+  .card-title p { font-size: 14px; line-height: 1.55; }
+  .step-kicker { font-size: 12px; }
+  .candidate-card .field-pair { grid-template-columns: minmax(0, 1fr); gap: 13px; }
+  .candidate-card .field-pair label, .paste-resume, .question-input { gap: 7px; font-size: 14px; line-height: 1.5; }
+  .candidate-card .field-pair input, .result-email-label input, .paste-resume textarea, .question-input textarea { min-height: 46px; font-size: 16px; }
+  .paste-resume textarea, .question-input textarea { padding: 11px; }
+  .field-label { font-size: 13px; }
+  .resume-upload-section { margin-top: 18px; }
+  .upload-zone { min-height: 118px; gap: 2px; padding: 13px; text-align: center; }
+  .upload-icon { width: 36px; height: 36px; margin-bottom: 5px; }
+  .upload-zone > strong, .selected-file > span { font-size: 14px; }
+  .upload-zone > span:last-child { font-size: 12px; line-height: 1.4; }
+  .selected-file { min-height: 44px; gap: 9px; padding: 7px 10px; }
+  .selected-file > button { width: 32px; height: 32px; }
+  .consent-row { gap: 10px; margin-top: 16px; font-size: 13px; line-height: 1.5; }
+  .custom-checkbox { width: 20px; height: 20px; flex-basis: 20px; }
+  .candidate-card .candidate-submit { min-height: 48px; font-size: 15px; }
+  .candidate-privacy { gap: 7px; margin-top: 12px; font-size: 12px; }
+  .candidate-footer { gap: 8px; margin-top: 16px; padding-inline: 0; font-size: 12px; }
+  .privacy-disclosure { max-width: none; }
+  .privacy-disclosure > summary, .privacy-disclosure > p { font-size: 12px; line-height: 1.5; }
+  .questions-card .chat-thread { gap: 13px; }
+  .chat-turn { gap: 8px; }
+  .chat-question, .chat-answer { padding: 11px 12px; }
+  .chat-question > span { font-size: 11px; }
+  .chat-answer > span { font-size: 10px; }
+  .chat-question > p, .chat-answer > p { font-size: 14px; line-height: 1.55; }
+  .question-input textarea { min-height: 110px; }
+  .question-footer { align-items: stretch; flex-direction: column-reverse; gap: 8px; margin-top: 16px; }
+  .question-footer .candidate-submit, .question-footer .text-button { width: 100%; min-height: 46px; justify-content: center; font-size: 14px; }
+  .no-questions, .form-alert, .receipt-notice { font-size: 13px; line-height: 1.5; }
+  .result-symbol { width: 48px; height: 48px; }
+  .result-card h2 { font-size: 22px; }
+  .result-description, .result-evidence-row strong, .result-evidence-row small { font-size: 13px; line-height: 1.55; }
+  .result-card .button { min-height: 46px; font-size: 14px; }
+  .github-analysis { padding: 14px; }
+  .github-analysis > h3 { font-size: 16px; }
+  .github-analysis-summary, .github-analysis-message, .github-repository > p { font-size: 13px; line-height: 1.55; }
+  .github-analysis-disclaimer { font-size: 12px; line-height: 1.5; }
+  .github-repository h4 { font-size: 14px; }
+  .github-repo-meta > span, .github-skill-list > strong, .github-practices > strong,
+  .github-skill > span, .github-followups > strong, .github-followups ol { font-size: 12px; line-height: 1.5; }
+  .github-skill small, .github-skill q, .github-practices li, .github-practices li q { font-size: 12px; line-height: 1.5; }
+  .unavailable-card { margin-top: 30px; padding: 22px 16px; }
+  .unavailable-card h1 { font-size: 20px; }
+  .unavailable-card p { font-size: 14px; line-height: 1.55; }
+
+  .hr-sidebar { min-height: 58px; padding: 12px 16px; }
+  .hr-sidebar > .brand { font-size: 21px; }
+  .hr-sidebar > .brand .brand-symbol { width: 23px; height: 23px; }
+  .hr-main { min-width: 0; }
+  .hr-topbar { min-height: 60px; gap: 8px; padding: 8px 14px; }
+  .mobile-vacancies { width: 100%; max-width: 58%; min-height: 44px; padding: 8px 10px; font-size: 14px; }
+  .hr-topbar .top-actions { gap: 7px; }
+  .hr-topbar .button { min-height: 42px; padding-inline: 10px; font-size: 12px; }
+  .hr-topbar .top-candidate { min-height: 42px; font-size: 12px; }
+  .hr-page { padding: 16px 14px 18px; }
+  .hr-welcome { align-items: stretch; flex-direction: column; gap: 13px; margin-bottom: 15px; }
+  .eyebrow { margin-bottom: 7px; font-size: 11px; }
+  .hr-welcome h1 { font-size: 28px; letter-spacing: -.7px; }
+  .hr-welcome p { max-width: none; margin-top: 5px; font-size: 14px; line-height: 1.5; }
+  .new-vacancy { width: 100%; min-height: 46px; font-size: 14px; }
+  .workspace-demo, .workspace-notice, .inline-alert { width: 100%; font-size: 13px; line-height: 1.5; }
+  .vacancy-title-card { align-items: flex-start; gap: 10px; padding: 14px; }
+  .vacancy-icon { width: 40px; height: 40px; flex-basis: 40px; }
+  .vacancy-overview { flex-basis: calc(100% - 54px); }
+  .vacancy-status { flex-wrap: wrap; font-size: 10px; line-height: 1.4; }
+  .vacancy-overview h2 { font-size: 18px; white-space: normal; overflow-wrap: anywhere; }
+  .vacancy-overview p { font-size: 13px; line-height: 1.5; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
+  .vacancy-meta { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+  .vacancy-meta > span, .vacancy-meta a { font-size: 12px; }
+  .vacancy-actions { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .vacancy-actions .button { min-width: 0; min-height: 44px; padding: 7px 8px; font-size: 12px; line-height: 1.3; }
+  .share-field { width: 100%; margin-top: 12px; font-size: 13px; }
+  .share-field input { min-height: 44px; font-size: 14px; }
+  .invitation-code-panel { width: 100%; padding: 14px; }
+  .invitation-code-label { font-size: 11px; }
+  .invitation-code-panel > strong { font-size: 30px; letter-spacing: 5px; }
+  .invitation-code-panel > p { font-size: 13px; line-height: 1.5; }
+  .invitation-code-panel .button { min-height: 44px; font-size: 13px; }
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  .hr-metric { min-height: 100px; padding: 12px; }
+  .hr-metric > span { font-size: 12px; line-height: 1.4; }
+  .hr-metric > strong { margin-top: 8px; font-size: 25px; }
+  .hr-metric > strong > em, .hr-metric > small { font-size: 11px; }
+  .requirements-panel, .applications-panel { margin-top: 12px; }
+  .requirements-panel { padding: 14px; }
+  .requirements-heading h3, .applications-heading h3 { font-size: 16px; }
+  .criteria-note { font-size: 12px; line-height: 1.4; }
+  .requirements-columns { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 13px; }
+  .criteria-label { font-size: 11px; }
+  .requirements-columns ul { gap: 7px; margin-top: 8px; }
+  .requirements-columns li { padding: 7px 9px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+  .applications-heading { align-items: stretch; gap: 10px; padding: 14px; }
+  .applications-heading h3 { font-size: 17px; }
+  .applications-heading h3 > span { min-width: 22px; height: 22px; font-size: 12px; }
+  .applications-heading p { font-size: 12px; line-height: 1.45; }
+  .applications-search { width: 100%; height: 44px; gap: 9px; padding-inline: 11px; }
+  .applications-search input { font-size: 16px; }
+  .application-summary { display: grid; min-height: 76px; grid-template-columns: 38px minmax(0, 1fr) auto; grid-template-areas: 'avatar main chevron' 'avatar badge badge'; gap: 5px 9px; padding: 10px 12px; }
+  .application-summary > .applicant-avatar { grid-area: avatar; align-self: start; width: 36px; height: 36px; font-size: 12px; }
+  .application-summary > .applicant-main { grid-area: main; min-width: 0; gap: 3px; }
+  .applicant-main strong { font-size: 14px; }
+  .applicant-main small, .applicant-main .applicant-summary-snippet { max-width: none; font-size: 12px; line-height: 1.4; }
+  .application-summary > .decision-badge { grid-area: badge; justify-self: start; padding: 5px 7px; font-size: 11px; }
+  .application-summary > svg { grid-area: chevron; width: 18px; height: 18px; }
+  .application-details { gap: 12px; padding: 10px 12px 14px; }
+  .applicant-profile, .evaluation-panel, .review-form, .github-analysis { padding: 13px; }
+  .applicant-profile h4, .evaluation-panel h4, .review-form h4 { font-size: 15px; }
+  .applicant-profile > a, .applicant-profile > p, .applicant-profile summary,
+  .applicant-links a, .analysis-status, .evidence-list strong, .evidence-list p,
+  .answer-list dt, .answer-list dd, .review-form label { font-size: 13px; line-height: 1.5; }
+  .applicant-links { gap: 8px; }
+  .applicant-links a { min-height: 38px; }
+  .resume-extract { font-size: 13px; line-height: 1.55; }
+  .applicant-resume iframe { height: 60vh; min-height: 300px; }
+  .review-form { gap: 12px; }
+  .review-form input, .review-form select, .review-form textarea { min-height: 46px; font-size: 16px; }
+  .review-form textarea { min-height: 110px; }
+  .review-form .button { width: 100%; min-height: 46px; font-size: 14px; }
+  .empty-applications { min-height: 220px; padding: 20px 14px; }
+  .empty-applications h3 { font-size: 15px; }
+  .empty-applications p, .empty-vacancies p { font-size: 13px; line-height: 1.5; }
+  .empty-applications .button { min-height: 44px; font-size: 13px; }
+  .empty-vacancies { min-height: 260px; padding: 18px; }
+  .empty-vacancies h2 { font-size: 20px; }
+  .hr-footer { gap: 8px; font-size: 11px; line-height: 1.45; }
+  .overlay { align-items: start; padding: 12px; }
+  .dialog { width: 100%; max-height: calc(100dvh - 24px); padding: 22px 16px 16px; border-radius: 12px; }
+  .dialog h2 { padding-right: 30px; font-size: 21px; line-height: 1.3; }
+  .dialog label { gap: 7px; font-size: 13px; }
+  .dialog input, .dialog textarea, .dialog select { min-height: 46px; font-size: 16px; }
+  .dialog textarea { min-height: 96px; }
+  .dialog .field-pair { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .dialog-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 14px; }
+  .dialog-actions .button { width: 100%; min-height: 46px; font-size: 14px; }
+  .login-shell { width: calc(100% - 32px); padding-top: max(28px, env(safe-area-inset-top)); }
+  .login-shell > .brand { margin-bottom: 20px; }
+  .login-card h1 { font-size: 23px; }
+  .login-card label { font-size: 14px; }
+  .login-card input { min-height: 48px; font-size: 16px; }
+  .login-card .button { width: 100%; min-height: 48px; font-size: 14px; }
+}
+
+@media (max-width: 380px) {
+  .entry-content { width: calc(100% - 30px); padding-top: 24px; }
+  .entry-content > h1 { font-size: 37px; letter-spacing: -1.5px; }
+  .entry-lead { font-size: 14px; }
+  .entry-role-card { gap: 9px; padding-inline: 10px; }
+  .entry-role-copy small { font-size: 11px; }
+  .hr-page { padding-inline: 11px; }
+  .hr-topbar { padding-inline: 10px; }
+  .mobile-vacancies { max-width: 52%; font-size: 13px; }
+  .hr-topbar .button { padding-inline: 8px; font-size: 11px; }
+  .vacancy-actions .button { font-size: 11px; }
+  .candidate-main { width: calc(100% - 26px); }
+  .candidate-card { padding-inline: 14px; }
+  .candidate-progress { gap: 0; }
+  .progress-step { gap: 5px; }
+  .progress-step:not(:last-child)::after { left: 32px; }
 }

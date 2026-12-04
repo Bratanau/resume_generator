@@ -1148,9 +1148,9 @@ app.use('/api/hiring', createHiringRouter({
   demoMode,
   hrPassword: demoMode ? 'demo' : process.env.HR_PASSWORD ?? '',
   secureCookie: !demoMode && (process.env.HR_COOKIE_SECURE ?? String(process.env.NODE_ENV === 'production')) === 'true',
-  extractPdf: async base64 => (await extractPdfContent(base64, false)).text,
-  generate: !demoMode && hasYandexConfig
-    ? async (prompt, systemInstruction) => parseModelJson(await generateYandexText(prompt, { systemInstruction, maxTokens: 3000 }))
+  extractPdf: base64 => extractPdfContent(base64, true),
+  generate: hasYandexConfig
+    ? async (prompt, systemInstruction, maxTokens = 3000) => parseModelJson(await generateYandexText(prompt, { systemInstruction, maxTokens }))
     : undefined,
 }));
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Маршрут не найден.' }));
