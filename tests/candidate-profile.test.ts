@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { extractCandidateLinks, extractCandidatePhone } from '../candidate-profile.ts';
+import { extractCandidateLinks, extractCandidatePhone } from '../server/hiring/candidate-profile.ts';
 
 test('extracts GitHub and portfolio links as safe web URLs', () => {
   assert.deepEqual(extractCandidateLinks('GitHub: github.com/candidate\nПортфолио: https://portfolio.example/work.'), [

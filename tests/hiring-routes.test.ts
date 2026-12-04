@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
-import { HiringDatabase } from '../hiring-database.ts';
-import { createHiringRouter } from '../hiring-routes.ts';
-import type { GitHubRepositorySource } from '../github-analysis.ts';
-import type { HiringVacancy, ResumeAnalysis } from '../hiring-types.ts';
+import { HiringDatabase } from '../server/hiring/hiring-database.ts';
+import { createHiringRouter } from '../server/hiring/hiring-routes.ts';
+import type { GitHubRepositorySource } from '../server/hiring/github-analysis.ts';
+import type { HiringVacancy, ResumeAnalysis } from '../server/hiring/hiring-types.ts';
 
 test('keeps hiring private, saves applications once and leaves the decision to HR when AI fails', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'cvision-routes-'));

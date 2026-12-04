@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { readGitHubAnalysis, scanPublicGitHubRepositories, type GitHubAnalysis } from '../github-analysis.ts';
+import { readGitHubAnalysis, scanPublicGitHubRepositories, type GitHubAnalysis } from '../server/hiring/github-analysis.ts';
 import { GitHubAnalysisView } from '../src/components/GitHubAnalysisView.tsx';
 
 test('scans only public GitHub repository endpoints and validates report evidence', async () => {

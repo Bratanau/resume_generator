@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, BriefcaseBusiness, CheckCircle2, Hash, UsersRound } from 'lucide-react';
-import type { HiringVacancy } from '../../hiring-types.ts';
+import type { HiringVacancy } from '../../server/hiring/hiring-types.ts';
 import { hiringRequest } from '../hiring-client.ts';
 import { Brand, errorMessage, Feedback } from './HiringCommon.tsx';
 

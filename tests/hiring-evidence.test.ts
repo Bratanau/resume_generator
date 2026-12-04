@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildClarificationQuestion, findVerifiedEvidence } from '../hiring-evidence.ts';
+import { buildClarificationQuestion, findVerifiedEvidence } from '../server/hiring/hiring-evidence.ts';
 
 test('finds an exact passage with normalized whitespace', () => {
   assert.equal(findVerifiedEvidence(['В команде\nразрабатывал компоненты React.'], 'разрабатывал компоненты React'), 'разрабатывал компоненты React');

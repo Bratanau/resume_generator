@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowDownToLine, ArrowUpRight, BriefcaseBusiness, Check, CheckCircle2, ChevronDown, Clock3, FileText, Globe2, Hash, Link2, LogOut, Pencil, Plus, Search, ShieldCheck, Sparkles, Trash2, Users, X } from 'lucide-react';
-import { hasProtectedCandidateAttribute, removeProtectedCandidateCriteria } from '../../candidate-criteria.ts';
-import type { HiringApplication, HiringDecision, HiringVacancy, StructuredRequirement } from '../../hiring-types.ts';
+import { hasProtectedCandidateAttribute, removeProtectedCandidateCriteria } from '../../server/hiring/candidate-criteria.ts';
+import type { HiringApplication, HiringDecision, HiringVacancy, StructuredRequirement } from '../../server/hiring/hiring-types.ts';
 import { candidateLink, hiringRequest, HttpError } from '../hiring-client.ts';
+import { displayText } from '../utils/displayText.ts';
 import { Brand, errorMessage, Feedback, Loading } from './HiringCommon.tsx';
 import { GitHubAnalysisView } from './GitHubAnalysisView.tsx';
 
@@ -253,14 +254,14 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
       <Brand />
       <div className="hr-nav active"><BriefcaseBusiness size={17} />Вакансии<span className="nav-count">{vacancies.length}</span></div>
       <nav className="sidebar-vacancies" aria-label="Вакансии">
-        {vacancies.map(item => <button key={item.id} type="button" className={`sidebar-vacancy ${item.id === selectedId ? 'selected' : ''}`} onClick={() => select(item.id)}><i /><span>{item.title}</span></button>)}
+        {vacancies.map(item => <button key={item.id} type="button" className={`sidebar-vacancy ${item.id === selectedId ? 'selected' : ''}`} onClick={() => select(item.id)}><i /><span>{displayText(item.title)}</span></button>)}
       </nav>
     </aside>
     <main className="hr-main">
       <header className="hr-topbar">
         <strong className="desktop-vacancies">Вакансии</strong>
         {!!vacancies.length && <select className="mobile-vacancies" aria-label="Выбрать вакансию" value={selectedId} onChange={event => select(event.target.value)}>
-          {vacancies.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+          {vacancies.map(item => <option key={item.id} value={item.id}>{displayText(item.title)}</option>)}
         </select>}
         <div className="top-actions">
           {vacancy && <a className="button button-outline top-candidate" href={candidateLink(vacancy.id)} target="_blank" rel="noreferrer">Страница вакансии <ArrowUpRight size={13} /></a>}
@@ -280,7 +281,7 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
             <div className="vacancy-icon"><BriefcaseBusiness size={20} /></div>
             <div className="vacancy-overview">
               <div className={`vacancy-status ${vacancy.acceptingApplications ? '' : 'vacancy-closed'}`}><i />{vacancy.acceptingApplications ? 'ПРИЁМ ОТКЛИКОВ ОТКРЫТ' : 'ПРИЁМ ОТКЛИКОВ ЗАКРЫТ'}</div>
-              <h2>{vacancy.title}</h2><p>{vacancy.companyName} · {vacancy.description}</p>
+              <h2>{displayText(vacancy.title)}</h2><p>{vacancy.companyName} · {vacancy.description}</p>
               <div className="vacancy-meta">
                 {[vacancy.location, vacancy.employmentType, vacancy.salaryRange].filter(Boolean).map((value, index) => <span key={index}>{value}</span>)}
                 {vacancy.companyWebsite && <a href={vacancy.companyWebsite} target="_blank" rel="noreferrer"><Globe2 size={12} /> Сайт работодателя</a>}

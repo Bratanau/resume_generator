@@ -1,7 +1,8 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, CheckCircle2, FileText, Lightbulb, LockKeyhole, MessageCircle, RefreshCw, ShieldCheck, SkipForward, Sparkles, Upload, X } from 'lucide-react';
-import type { CandidateFeedback, CandidateReceipt, HiringVacancy, ResumeAnalysis, StructuredRequirement } from '../../hiring-types.ts';
+import type { CandidateFeedback, CandidateReceipt, HiringVacancy, ResumeAnalysis, StructuredRequirement } from '../../server/hiring/hiring-types.ts';
 import { hiringRequest, HttpError, type CandidateState, type PublicDraft, type Session } from '../hiring-client.ts';
+import { displayText } from '../utils/displayText.ts';
 import { Brand, errorMessage, Feedback, Loading } from './HiringCommon.tsx';
 import { GitHubAnalysisView } from './GitHubAnalysisView.tsx';
 
@@ -244,7 +245,7 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
       {loading ? <Loading label="Загружаем вакансию…" /> : !vacancy ? <section className="unavailable-card"><h1>Вакансия недоступна</h1><p>{error}</p></section> : <>
         <div className="job-intro">
           <span className="job-company"><i /> {vacancy.companyWebsite ? <a href={vacancy.companyWebsite} target="_blank" rel="noreferrer">{vacancy.companyName} <ArrowUpRight size={12} /></a> : vacancy.companyName}</span>
-          <h1>{vacancy.title}</h1>
+          <h1>{displayText(vacancy.title)}</h1>
           <div className="job-vacancy-meta">{[vacancy.location, vacancy.employmentType, vacancy.salaryRange].filter(Boolean).map((value, position) => <span key={position}>{value}</span>)}</div>
           <section className="job-summary-card">
             <div className="job-summary-heading"><FileText size={17} /><h2>Коротко о вакансии</h2></div>

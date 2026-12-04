@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fetchHHVacancy, hhVacancyId, mapHHVacancy } from '../hh-vacancy.ts';
+import { fetchHHVacancy, hhVacancyId, mapHHVacancy } from '../server/hiring/hh-vacancy.ts';
+import { displayText } from '../src/utils/displayText.ts';
 
 test('accepts public HH vacancy links only', () => {
   assert.equal(hhVacancyId('https://hh.ru/vacancy/123456789'), '123456789');
@@ -82,4 +83,9 @@ test('falls back to the public vacancy page when HH API is blocked', async () =>
   assert.equal(vacancy.companyName, 'Робо-компания');
   assert.equal(vacancy.location, 'Москва');
   assert(vacancy.requiredCriteria.some(requirement => /ROS2/u.test(requirement)));
+});
+
+test('decodes escaped vacancy title entities for safe text rendering', () => {
+  assert.equal(displayText('Инструктор &amp;quot;Центра&amp;quot;'), 'Инструктор "Центра"');
+  assert.equal(displayText('&lt;script&gt;'), '<script>');
 });

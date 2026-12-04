@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { removeProtectedCandidateCriteria } from '../candidate-criteria.ts';
-import { heuristicRequirement, normalizeRequirementList, normalizeVacancyRequirements, vacancyRequirementsPrompt } from '../vacancy-requirements.ts';
+import { removeProtectedCandidateCriteria } from '../server/hiring/candidate-criteria.ts';
+import { heuristicRequirement, normalizeRequirementList, normalizeVacancyRequirements, vacancyRequirementsPrompt } from '../server/hiring/vacancy-requirements.ts';
 
 test('normalizes Cyrillic ROS2 spelling and Russian number words', () => {
   const requirement = heuristicRequirement('Знание РОС2 не менее пяти лет');

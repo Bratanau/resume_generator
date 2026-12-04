@@ -1,5 +1,5 @@
 import { ArrowUpRight, Github } from 'lucide-react';
-import type { GitHubAnalysis, GitHubPractice, GitHubSkillLevel } from '../../github-analysis.ts';
+import type { GitHubAnalysis, GitHubPractice, GitHubSkillLevel } from '../../server/hiring/github-analysis.ts';
 
 const skillLabels: Record<GitHubSkillLevel, string> = {
   foundational: 'Начальный сигнал',

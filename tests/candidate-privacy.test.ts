@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { anonymizeCandidateText } from '../candidate-privacy.ts';
+import { anonymizeCandidateText } from '../server/hiring/candidate-privacy.ts';
 
 test('masks supplied identity and contact details before AI prompts', () => {
   const text = anonymizeCandidateText(

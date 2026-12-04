@@ -1,4 +1,4 @@
-import type { CandidateFeedback, CandidateReceipt, ResumeAnalysis } from '../hiring-types.ts';
+import type { CandidateFeedback, CandidateReceipt, ResumeAnalysis } from '../server/hiring/hiring-types.ts';
 
 export type Session = { authenticated: boolean; demoMode: boolean; githubAnalysisEnabled: boolean; retentionDays: number };
 export type PublicDraft = {

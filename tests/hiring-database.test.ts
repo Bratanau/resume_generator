@@ -5,8 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import initSqlJs from 'sql.js';
-import { HiringDatabase, type HiringApplication, type HiringVacancy } from '../hiring-database.ts';
-import { emptyGitHubAnalysis } from '../github-analysis.ts';
+import { HiringDatabase, type HiringApplication, type HiringVacancy } from '../server/hiring/hiring-database.ts';
+import { emptyGitHubAnalysis } from '../server/hiring/github-analysis.ts';
 
 test('persists hiring vacancies and applications across database reopen', async () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'cvision-sqlite-'));

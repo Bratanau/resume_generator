@@ -5,10 +5,10 @@ import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
 import { randomUUID } from 'node:crypto';
 import xss, { FilterXSS } from 'xss';
-import { HiringDatabase } from './hiring-database.ts';
-import { createHiringRouter } from './hiring-routes.ts';
-import type { HiringVacancy } from './hiring-types.ts';
-import { heuristicRequirement } from './vacancy-requirements.ts';
+import { HiringDatabase } from './server/hiring/hiring-database.ts';
+import { createHiringRouter } from './server/hiring/hiring-routes.ts';
+import type { HiringVacancy } from './server/hiring/hiring-types.ts';
+import { heuristicRequirement } from './server/hiring/vacancy-requirements.ts';
 
 const require = createRequire(import.meta.url);
 const { PDFParse } = require('pdf-parse');
