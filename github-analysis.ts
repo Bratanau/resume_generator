@@ -15,6 +15,8 @@ export type GitHubRepositoryAnalysis = {
   name: string;
   url: string;
   summary: string;
+  distinction?: string;
+  distinctionEvidence?: string;
   defaultBranch: string;
   stars: number;
   updatedAt: string;
@@ -80,6 +82,7 @@ const manifestNames = new Set([
   'pom.xml', 'composer.json', 'gemfile', 'dockerfile', 'makefile',
 ]);
 const sourceDirectories = ['src', 'app', 'lib', 'backend', 'frontend', 'server'];
+const sourceSubdirectoryPriority = ['components', 'pages', 'routes', 'api', 'services', 'hooks', 'features', 'models', 'controllers', 'domain', 'utils'];
 const sourceFilePattern = /\.(?:tsx?|jsx?|py|go|rs|java|kt|cs|rb|php|swift|cpp|h|sql)$/iu;
 const testDirectories = ['tests', 'test', '__tests__'];
 
@@ -263,14 +266,28 @@ async function inspectRepository(
     }
 
     if (Array.isArray(sourceFilesResult)) {
-      const sourceFiles = sourceFilesResult
+      const nestedDirectories = sourceFilesResult
+        .filter((entry): entry is GitHubContent => isRecord(entry) && entry.type === 'dir'
+          && typeof entry.name === 'string' && typeof entry.path === 'string')
+        .sort((a, b) => {
+          const rank = (name: string) => {
+            const index = sourceSubdirectoryPriority.indexOf(name.toLowerCase());
+            return index < 0 ? sourceSubdirectoryPriority.length : index;
+          };
+          return rank(a.name as string) - rank(b.name as string);
+        })
+        .slice(0, 2);
+      const nestedListings = await Promise.all(nestedDirectories.map(directory =>
+        githubJson(`https://api.github.com/repos/${apiPath}/contents/${encodeGitHubPath(directory.path as string)}`, fetcher).catch(() => null)));
+      const sourceFiles = [sourceFilesResult, ...nestedListings]
+        .flatMap(listing => Array.isArray(listing) ? listing : [])
         .filter((entry): entry is GitHubContent => isRecord(entry) && entry.type === 'file'
           && typeof entry.name === 'string' && typeof entry.path === 'string' && sourceFilePattern.test(entry.name))
         .sort((a, b) => {
           const preferred = (name: string) => /^(?:main|app|index|server|routes)\./iu.test(name) ? 0 : 1;
           return preferred(a.name as string) - preferred(b.name as string);
         })
-        .slice(0, 4);
+        .slice(0, 6);
       const sourceResults = await Promise.allSettled(sourceFiles.map(async file => ({
         name: file.path as string,
         content: readFileContent(await githubJson(
@@ -406,6 +423,40 @@ function verifiedGitHubQuote(sources: GitHubRepositorySource[], url: string, val
   return source?.documents.some(document => document.content.replace(/\s+/gu, ' ').includes(quote)) ? quote : '';
 }
 
+function canonicalRepositoryUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || !['github.com', 'www.github.com'].includes(url.hostname.toLowerCase())) return '';
+    const [owner, repository] = url.pathname.split('/').filter(Boolean);
+    return owner && repository ? `https://github.com/${owner}/${repository.replace(/\.git$/iu, '')}`.toLowerCase() : '';
+  } catch {
+    return '';
+  }
+}
+
+function metadataOnlyRepositories(sources: GitHubRepositorySource[]): GitHubRepositoryAnalysis[] {
+  return sources.map(source => {
+    const languages = Object.entries(source.languageStats).sort((a, b) => b[1] - a[1]);
+    const totalBytes = languages.reduce((total, [, bytes]) => total + bytes, 0);
+    return {
+      name: source.name,
+      url: source.url,
+      summary: source.description,
+      defaultBranch: source.defaultBranch,
+      stars: source.stars,
+      updatedAt: source.updatedAt,
+      languages: totalBytes
+        ? languages.slice(0, 6).map(([name, bytes]) => ({ name, share: Math.round(bytes / totalBytes * 100) }))
+        : source.language ? [{ name: source.language, share: 100 }] : [],
+      architecture: [],
+      practices: [],
+      engineeringSignals: [],
+      verificationQuestions: [],
+      skills: [],
+    };
+  });
+}
+
 function readPractices(sources: GitHubRepositorySource[], url: string, value: unknown, limit: number): GitHubPractice[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap(practice => {
@@ -433,15 +484,16 @@ export function readGitHubAnalysis(
     return {
       status: 'unavailable',
       summary: '',
-      message: 'Не удалось подготовить AI-отчёт по GitHub. Резюме и ответы доступны для ручной проверки.',
-      repositories: [],
+      message: ['Не удалось подготовить AI-отчёт по GitHub. Показаны только публичные метаданные проектов.', message].filter(Boolean).join(' '),
+      repositories: metadataOnlyRepositories(sources),
     };
   }
 
   const repositories: GitHubRepositoryAnalysis[] = [];
   for (const item of value.repositories) {
     if (!isRecord(item) || typeof item.url !== 'string') continue;
-    const source = sources.find(repository => repository.url === item.url);
+    const itemUrl = canonicalRepositoryUrl(item.url);
+    const source = sources.find(repository => canonicalRepositoryUrl(repository.url) === itemUrl);
     if (!source) continue;
     const skills = Array.isArray(item.skills) ? item.skills.flatMap(skill => {
       if (!isRecord(skill) || typeof skill.technology !== 'string') return [];
@@ -460,10 +512,13 @@ export function readGitHubAnalysis(
     const languages = totalBytes
       ? languageEntries.slice(0, 6).map(([name, bytes]) => ({ name, share: Math.round(bytes / totalBytes * 100) }))
       : source.language ? [{ name: source.language, share: 100 }] : [];
+    const distinctionEvidence = verifiedGitHubQuote(sources, source.url, item.distinctionEvidence);
     repositories.push({
       name: source.name,
       url: source.url,
       summary: typeof item.summary === 'string' ? item.summary.trim().slice(0, 500) : '',
+      distinction: distinctionEvidence && typeof item.distinction === 'string' ? item.distinction.trim().slice(0, 300) : '',
+      distinctionEvidence,
       defaultBranch: source.defaultBranch,
       stars: source.stars,
       updatedAt: source.updatedAt,
@@ -482,8 +537,8 @@ export function readGitHubAnalysis(
     return {
       status: 'unavailable',
       summary: '',
-      message: 'AI не смог связать отчёт с проверенными репозиториями. Проверьте профиль и ссылки вручную.',
-      repositories: [],
+      message: ['AI не смог связать отчёт с проверенными репозиториями. Показаны только публичные метаданные проектов.', message].filter(Boolean).join(' '),
+      repositories: metadataOnlyRepositories(sources),
     };
   }
   return {

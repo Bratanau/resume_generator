@@ -47,13 +47,26 @@ test('scans only public GitHub repository endpoints and validates report evidenc
       });
     }
     if (url.endsWith('/contents/src')) {
-      return Response.json([{ type: 'file', name: 'App.tsx', path: 'src/App.tsx' }]);
+      return Response.json([
+        { type: 'file', name: 'App.tsx', path: 'src/App.tsx' },
+        { type: 'dir', name: 'components', path: 'src/components' },
+      ]);
+    }
+    if (url.endsWith('/contents/src/components')) {
+      return Response.json([{ type: 'file', name: 'Button.tsx', path: 'src/components/Button.tsx' }]);
     }
     if (url.endsWith('/contents/src/App.tsx')) {
       return Response.json({
         type: 'file',
         encoding: 'base64',
         content: Buffer.from('export function App() { return <main>Resume</main>; }').toString('base64'),
+      });
+    }
+    if (url.endsWith('/contents/src/components/Button.tsx')) {
+      return Response.json({
+        type: 'file',
+        encoding: 'base64',
+        content: Buffer.from('export function Button() { return <button>Continue</button>; }').toString('base64'),
       });
     }
     if (url.endsWith('/contents/tests')) {
@@ -83,7 +96,7 @@ test('scans only public GitHub repository endpoints and validates report evidenc
   assert.equal(scan.sources.length, 1);
   assert.equal(scan.sources[0].name, 'resume-app');
   assert.deepEqual(scan.sources[0].documents.map(document => document.name), [
-    'README', 'package.json', 'src/App.tsx', 'tests/App.test.tsx', '.github/workflows/ci.yml',
+    'README', 'package.json', 'src/App.tsx', 'src/components/Button.tsx', 'tests/App.test.tsx', '.github/workflows/ci.yml',
   ]);
   assert(requests.every(url => new URL(url).hostname === 'api.github.com'));
   assert(requests.every(url => !url.includes('github.com.evil.example')));
@@ -92,8 +105,10 @@ test('scans only public GitHub repository endpoints and validates report evidenc
     summary: 'Пример приложения на React.',
     repositories: [
       {
-        url: 'https://github.com/alex/resume-app',
+        url: 'https://github.com/ALEX/resume-app/',
         summary: 'Клиентское приложение.',
+        distinction: 'Главный экран реализован React-компонентом.',
+        distinctionEvidence: 'export function App() { return <main>Resume</main>; }',
         architecture: [{ name: 'Функциональный React-компонент', evidence: 'export function App() { return <main>Resume</main>; }' }],
         practices: [{ name: 'Компонентная архитектура', evidence: 'export function App() { return <main>Resume</main>; }' }],
         engineeringSignals: [{ name: 'CI настроен для push', evidence: 'name: CI on: [push] jobs: test: runs-on: ubuntu-latest' }],
@@ -120,11 +135,24 @@ test('scans only public GitHub repository endpoints and validates report evidenc
     { name: 'CSS', share: 17 },
   ]);
   assert.equal(report.repositories[0].stars, 7);
+  assert.equal(report.repositories[0].distinction, 'Главный экран реализован React-компонентом.');
+  assert.equal(report.repositories[0].distinctionEvidence, 'export function App() { return <main>Resume</main>; }');
   assert.deepEqual(report.repositories[0].architecture.map(item => item.name), ['Функциональный React-компонент']);
   assert.deepEqual(report.repositories[0].practices.map(practice => practice.name), ['Компонентная архитектура']);
   assert.deepEqual(report.repositories[0].engineeringSignals.map(item => item.name), ['CI настроен для push']);
   assert.equal(report.repositories[0].verificationQuestions.length, 1);
   assert.equal(report.repositories[0].skills[0].evidence, '"react":"^19.0.0"');
+  const markup = renderToStaticMarkup(createElement(GitHubAnalysisView, { report }));
+  assert.match(markup, /Интересное решение/u);
+  assert.match(markup, /Главный экран реализован React-компонентом/u);
+
+  const partialReport = readGitHubAnalysis(undefined, scan.sources);
+  assert.equal(partialReport.status, 'unavailable');
+  assert.equal(partialReport.repositories[0].name, 'resume-app');
+  assert.equal(partialReport.repositories[0].languages[0].name, 'TypeScript');
+  const partialMarkup = renderToStaticMarkup(createElement(GitHubAnalysisView, { report: partialReport }));
+  assert.match(partialMarkup, /Показаны только публичные метаданные проектов/u);
+  assert.match(partialMarkup, /resume-app/u);
 });
 
 test('does not scan URLs outside github.com and reports missing repositories', async () => {

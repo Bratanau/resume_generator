@@ -222,6 +222,17 @@ export class HiringDatabase {
     });
   }
 
+  deleteVacancy(id: string): boolean {
+    return this.change(() => {
+      if (!this.rows('SELECT id FROM vacancies WHERE id = ?', [id]).length) return false;
+      this.database.run('DELETE FROM applications WHERE vacancy_id = ?', [id]);
+      this.database.run('DELETE FROM application_drafts WHERE vacancy_id = ?', [id]);
+      this.database.run('DELETE FROM candidate_invitations WHERE vacancy_id = ?', [id]);
+      this.database.run('DELETE FROM vacancies WHERE id = ?', [id]);
+      return this.database.getRowsModified() > 0;
+    });
+  }
+
   private vacancyValues(vacancy: HiringVacancy): Params {
     return [
       vacancy.title, vacancy.companyName, vacancy.companyWebsite, vacancy.description, vacancy.location,

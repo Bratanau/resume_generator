@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowDownToLine, ArrowUpRight, BriefcaseBusiness, Check, CheckCircle2, ChevronDown, Clock3, FileText, Globe2, Hash, Link2, LogOut, Pencil, Plus, Search, ShieldCheck, Users, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpRight, BriefcaseBusiness, Check, CheckCircle2, ChevronDown, Clock3, FileText, Globe2, Hash, Link2, LogOut, Pencil, Plus, Search, ShieldCheck, Sparkles, Trash2, Users, X } from 'lucide-react';
+import { hasProtectedCandidateAttribute, removeProtectedCandidateCriteria } from '../../candidate-criteria.ts';
 import type { HiringApplication, HiringDecision, HiringVacancy, StructuredRequirement } from '../../hiring-types.ts';
 import { candidateLink, hiringRequest, HttpError } from '../hiring-client.ts';
 import { Brand, errorMessage, Feedback, Loading } from './HiringCommon.tsx';
@@ -29,6 +30,29 @@ function vacancyFormValues(vacancy?: HiringVacancy): VacancyFormValues {
     required: vacancy.requiredCriteria.join('\n'), preferred: vacancy.preferredCriteria.join('\n') };
 }
 
+function structuredRequirementLabel(requirement: StructuredRequirement): string {
+  if (requirement.normalizedText) return requirement.normalizedText;
+  return requirement.minimumYears === null
+    ? requirement.technology
+    : `${requirement.technology} — от ${requirement.minimumYears} лет`;
+}
+
+function evidenceWithAnswers(evidence: HiringApplication['evidence'], questions: string[], answers: string[]) {
+  const usedQuestions = new Set<number>();
+  return evidence.map(item => {
+    if (item.question) {
+      const questionIndex = questions.findIndex((question, index) => !usedQuestions.has(index) && question === item.question);
+      if (questionIndex >= 0) usedQuestions.add(questionIndex);
+      return item;
+    }
+    if (item.status === 'confirmed') return item;
+    const questionIndex = questions.findIndex((_question, index) => !usedQuestions.has(index));
+    if (questionIndex < 0) return item;
+    usedQuestions.add(questionIndex);
+    return { ...item, question: questions[questionIndex], answer: answers[questionIndex] ?? '' };
+  });
+}
+
 export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
   demoMode: boolean;
   initialVacancyId: string;
@@ -47,6 +71,7 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
   const [loadingVacancies, setLoadingVacancies] = useState(true);
   const [loadingApplications, setLoadingApplications] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
+  const [deletingVacancy, setDeletingVacancy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const vacancy = vacancies.find(item => item.id === selectedId);
   const listed = applications.filter(item => item.vacancyId === selectedId);
@@ -131,6 +156,36 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
       else setError(errorMessage(error));
     } finally {
       setChangingStatus(false);
+    }
+  }
+
+  async function deleteVacancy() {
+    if (!vacancy || deletingVacancy) return;
+    const confirmed = window.confirm(
+      `Удалить вакансию «${vacancy.title}»? Вместе с ней навсегда удалятся все отклики, резюме, приглашения и черновики.`,
+    );
+    if (!confirmed) return;
+    setDeletingVacancy(true);
+    setError('');
+    try {
+      await hiringRequest('/vacancies/' + encodeURIComponent(vacancy.id), { method: 'DELETE' });
+      const remaining = vacancies.filter(item => item.id !== vacancy.id);
+      setVacancies(remaining);
+      setApplications(items => items.filter(item => item.vacancyId !== vacancy.id));
+      setSelectedId(remaining[0]?.id ?? '');
+      setExpandedId('');
+      setShareUrl('');
+      setCandidateCode('');
+      setNotice('Вакансия и связанные данные удалены.');
+      const url = new URL(window.location.href);
+      if (remaining[0]) url.searchParams.set('vacancy', remaining[0].id);
+      else url.searchParams.delete('vacancy');
+      window.history.replaceState(null, '', url);
+    } catch (requestError) {
+      if (requestError instanceof HttpError && requestError.status === 401) onSignOut();
+      else setError(errorMessage(requestError));
+    } finally {
+      setDeletingVacancy(false);
     }
   }
 
@@ -236,6 +291,9 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
               <button type="button" className="button button-outline" onClick={() => void share(vacancy.id)}><Link2 size={14} /> Ссылка</button>
               {vacancy.acceptingApplications && <button type="button" className="button button-outline" onClick={() => void createCandidateCode()}><Hash size={14} /> Код кандидату</button>}
               <button type="button" className="button button-outline" disabled={changingStatus} onClick={() => void toggleVacancy(!vacancy.acceptingApplications)}>{vacancy.acceptingApplications ? 'Закрыть приём' : 'Открыть приём'}</button>
+              <button type="button" className="button button-outline delete-vacancy" disabled={deletingVacancy} onClick={() => void deleteVacancy()}>
+                <Trash2 size={14} />{deletingVacancy ? 'Удаляем…' : 'Удалить вакансию'}
+              </button>
             </div>
           </section>
           {shareUrl && <label className="share-field">Ссылка для соискателя<input readOnly value={shareUrl} onFocus={event => event.currentTarget.select()} /></label>}
@@ -254,15 +312,21 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
           <section className="requirements-panel">
             <div className="requirements-heading"><div><h3>Требования к опыту</h3><p className="requirements-subtitle">Нормализованный профиль для сопоставления с резюме</p></div></div>
             <div className="requirements-columns">
-              <div><span className="criteria-label"><span className="required-dot" /> ОБЯЗАТЕЛЬНЫЕ</span><ul>{vacancy.requiredCriteria.map(criterion => <li key={criterion}>{criterion}</li>)}</ul></div>
-              <div><span className="criteria-label"><span className="preferred-dot" /> ЖЕЛАТЕЛЬНЫЕ</span><ul>{vacancy.preferredCriteria.length ? vacancy.preferredCriteria.map(criterion => <li key={criterion}>{criterion}</li>) : <li className="muted-criterion">Не указаны</li>}</ul></div>
+              <div>
+                <span className="criteria-label"><span className="required-dot" /> ОБЯЗАТЕЛЬНЫЕ</span>
+                <ul className="structured-requirements">{vacancy.structuredRequirements.length
+                  ? vacancy.structuredRequirements.map((requirement, index) => <li key={`${requirement.normalizedText ?? requirement.sourceText}-${index}`}><strong>{structuredRequirementLabel(requirement)}</strong>{requirement.needsReview && <small className="requirement-needs-review">Проверить</small>}</li>)
+                  : vacancy.requiredCriteria.map((criterion, index) => <li key={`${criterion}-${index}`}><strong>{criterion}</strong></li>)}
+                </ul>
+              </div>
+              <div>
+                <span className="criteria-label"><span className="preferred-dot" /> ЖЕЛАТЕЛЬНЫЕ</span>
+                <ul className="structured-requirements">{vacancy.preferredCriteria.length
+                  ? vacancy.preferredCriteria.map((criterion, index) => <li key={`${criterion}-${index}`}><strong>{criterion}</strong></li>)
+                  : <li className="muted-criterion">Не указаны</li>}
+                </ul>
+              </div>
             </div>
-            {!!vacancy.structuredRequirements.length && <ul className="structured-requirements">
-              {vacancy.structuredRequirements.map((requirement, index) => <li key={`${requirement.sourceText}-${index}`}>
-                <strong>{requirement.technology}</strong>{requirement.minimumYears !== null && <span>от {requirement.minimumYears} лет</span>}
-                <small className={requirement.needsReview ? 'requirement-needs-review' : ''}>{requirement.sourceText}{requirement.needsReview ? ' · проверьте нормализацию' : ''}</small>
-              </li>)}
-            </ul>}
           </section>
           <section className="applications-panel">
             <div className="applications-heading">
@@ -273,6 +337,7 @@ export function HiringWorkspace({ demoMode, initialVacancyId, onSignOut }: {
               <ApplicationCard
                 key={application.id}
                 application={application}
+                structuredRequirements={vacancy.structuredRequirements}
                 open={expandedId === application.id}
                 onToggle={() => setExpandedId(expandedId === application.id ? '' : application.id)}
                 onReview={updated => setApplications(items => items.map(item => item.id === updated.id ? updated : item))}
@@ -309,13 +374,61 @@ function VacancyEditor({ vacancy, onClose, onSaved, onSignOut }: {
   const [values, setValues] = useState(() => vacancyFormValues(vacancy));
   const [hhUrl, setHHUrl] = useState('');
   const [hhBusy, setHHBusy] = useState(false);
-  const [structuredPreview, setStructuredPreview] = useState<StructuredRequirement[]>([]);
+  const [requirementsPreview, setRequirementsPreview] = useState<{
+    requiredCriteria: string[];
+    preferredCriteria: string[];
+    structuredRequirements: StructuredRequirement[];
+    assisted: boolean;
+  } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [normalizingRequirements, setNormalizingRequirements] = useState(false);
+  const removableCriteriaCount = [values.required, values.preferred]
+    .flatMap(value => value.split(/\r?\n/u))
+    .filter(hasProtectedCandidateAttribute).length;
 
   function update(key: keyof VacancyFormValues, value: string) {
     setValues(current => ({ ...current, [key]: value }));
-    if (key === 'required') setStructuredPreview([]);
+    if (key === 'required' || key === 'preferred' || key === 'description' || key === 'title') {
+      setRequirementsPreview(null);
+    }
+  }
+
+  async function analyzeRequirements() {
+    setError('');
+    setNormalizingRequirements(true);
+    try {
+      const result = await hiringRequest<{
+        requiredCriteria: string[];
+        preferredCriteria: string[];
+        structuredRequirements: StructuredRequirement[];
+        assisted: boolean;
+      }>('/vacancies/normalize-requirements', {
+        method: 'POST',
+        body: {
+          title: values.title,
+          description: values.description,
+          requiredCriteria: values.required.split('\n'),
+          preferredCriteria: values.preferred.split('\n'),
+        },
+      });
+      setRequirementsPreview(result);
+    } catch (requestError) {
+      if (requestError instanceof HttpError && requestError.status === 401) onSignOut();
+      else setError(errorMessage(requestError));
+    } finally {
+      setNormalizingRequirements(false);
+    }
+  }
+
+  function applyRequirementsPreview() {
+    if (!requirementsPreview) return;
+    setValues(current => ({
+      ...current,
+      required: requirementsPreview.requiredCriteria.join('\n'),
+      preferred: requirementsPreview.preferredCriteria.join('\n'),
+    }));
+    setRequirementsPreview(null);
   }
 
   async function importFromHH() {
@@ -349,7 +462,7 @@ function VacancyEditor({ vacancy, onClose, onSaved, onSignOut }: {
         required: imported.requiredCriteria.join('\n'),
         preferred: imported.preferredCriteria.join('\n'),
       });
-      setStructuredPreview(imported.structuredRequirements);
+      setRequirementsPreview(null);
     } catch (requestError) {
       if (requestError instanceof HttpError && requestError.status === 401) onSignOut();
       else setError(errorMessage(requestError));
@@ -377,15 +490,26 @@ function VacancyEditor({ vacancy, onClose, onSaved, onSignOut }: {
     }
   }
 
+  function removePersonalCriteria() {
+    setValues(current => ({
+      ...current,
+      required: removeProtectedCandidateCriteria(current.required).value,
+      preferred: removeProtectedCandidateCriteria(current.preferred).value,
+    }));
+    setRequirementsPreview(null);
+    setError('');
+  }
+
   return <div className="overlay">
     <form className="dialog vacancy-dialog" role="dialog" aria-modal="true" aria-labelledby="vacancy-editor-title" onSubmit={save} onKeyDown={event => { if (event.key === 'Escape' && !busy) onClose(); }}>
       <button type="button" className="dialog-close" aria-label="Закрыть" onClick={onClose} disabled={busy}><X size={19} /></button>
       <h2 id="vacancy-editor-title">{vacancy ? 'Редактировать вакансию' : 'Новая вакансия'}</h2>
       <div className="hh-import">
         <label>Автозаполнить с HeadHunter<input type="url" inputMode="url" placeholder="https://hh.ru/vacancy/123456789" value={hhUrl} onChange={event => setHHUrl(event.target.value)} /></label>
-        <button type="button" className="button button-outline" onClick={() => void importFromHH()} disabled={hhBusy || !hhUrl.trim()}>
+        <button type="button" className="button button-outline" onClick={() => void importFromHH()} disabled={hhBusy || normalizingRequirements || !hhUrl.trim()}>
           <ArrowDownToLine size={15} />{hhBusy ? 'Загружаем вакансию…' : 'Загрузить с HH'}
         </button>
+        <p>После импорта все поля ниже можно редактировать и дополнять вручную. До 24 требований в каждом списке.</p>
       </div>
       <label>Название вакансии<input autoFocus required maxLength={120} value={values.title} onChange={event => update('title', event.target.value)} /></label>
       <div className="field-pair">
@@ -399,33 +523,50 @@ function VacancyEditor({ vacancy, onClose, onSaved, onSignOut }: {
       <label>Зарплатный диапазон<input maxLength={120} value={values.salaryRange} onChange={event => update('salaryRange', event.target.value)} /></label>
       <label>Описание вакансии<textarea required rows={3} maxLength={3000} value={values.description} onChange={event => update('description', event.target.value)} /></label>
       <div className="field-pair">
-        <label>Обязательные требования<textarea required rows={3} placeholder="По одному требованию на строку" value={values.required} onChange={event => update('required', event.target.value)} /></label>
-        <label>Желательные требования<textarea rows={3} placeholder="По одному требованию на строку" value={values.preferred} onChange={event => update('preferred', event.target.value)} /></label>
+        <label>Обязательные требования<textarea className="criteria-textarea" required rows={5} placeholder="По одному требованию на строку" value={values.required} onChange={event => update('required', event.target.value)} /></label>
+        <label>Желательные требования<textarea className="criteria-textarea" rows={5} placeholder="По одному требованию на строку" value={values.preferred} onChange={event => update('preferred', event.target.value)} /></label>
       </div>
-      {!!structuredPreview.length && <div className="requirement-preview">
-        <strong>Распознано для сопоставления</strong>
-        {structuredPreview.map((requirement, index) => <p key={`${requirement.sourceText}-${index}`}>
-          <span>{requirement.technology}</span>{requirement.minimumYears !== null && ` — от ${requirement.minimumYears} лет`}
-          {requirement.needsReview && <small> · проверьте</small>}
-        </p>)}
+      <button type="button" className="button button-outline normalize-requirements-button" onClick={() => void analyzeRequirements()} disabled={busy || normalizingRequirements || hhBusy || !values.title.trim() || !values.description.trim()}>
+        <Sparkles size={15} />{normalizingRequirements ? 'Анализируем требования…' : 'Подготовить требования с ИИ'}
+      </button>
+      {removableCriteriaCount > 0 && <div className="criteria-cleanup">
+        <p>Найдено пунктов про личные признаки: {removableCriteriaCount}. Остальные требования сохранятся.</p>
+        <button type="button" className="button button-outline" onClick={removePersonalCriteria} disabled={busy}>
+          <Trash2 size={14} /> Удалить эти пункты
+        </button>
+      </div>}
+      {requirementsPreview && <div className="requirement-preview">
+        <strong>{requirementsPreview.assisted ? 'Список требований после анализа ИИ' : 'Список для ручной проверки'}</strong>
+        {!requirementsPreview.assisted && <p>AI-анализ недоступен; перед публикацией проверьте формулировки вручную.</p>}
+        <span className="criteria-label"><span className="required-dot" /> ОБЯЗАТЕЛЬНЫЕ</span>
+        {requirementsPreview.requiredCriteria.map((criterion, index) => <p key={`required-${index}`}>{criterion}</p>)}
+        <span className="criteria-label"><span className="preferred-dot" /> ЖЕЛАТЕЛЬНЫЕ</span>
+        {requirementsPreview.preferredCriteria.length
+          ? requirementsPreview.preferredCriteria.map((criterion, index) => <p key={`preferred-${index}`}>{criterion}</p>)
+          : <p>Не указаны</p>}
+        <button type="button" className="button button-outline" onClick={applyRequirementsPreview} disabled={busy}>
+          <Check size={14} /> Применить этот список
+        </button>
       </div>}
       <Feedback error={error} />
       <div className="dialog-actions">
         <button type="button" className="button button-outline" onClick={onClose} disabled={busy}>Отмена</button>
-        <button type="submit" className="button button-primary" disabled={busy}>{busy ? 'Сохраняем…' : vacancy ? 'Сохранить изменения' : 'Опубликовать вакансию'}</button>
+        <button type="submit" className="button button-primary" disabled={busy || normalizingRequirements}>{busy ? 'Сохраняем…' : vacancy ? 'Сохранить изменения' : 'Опубликовать вакансию'}</button>
       </div>
     </form>
   </div>;
 }
 
-function ApplicationCard({ application, open, onToggle, onReview, onSignOut }: {
+function ApplicationCard({ application, structuredRequirements, open, onToggle, onReview, onSignOut }: {
   application: HiringApplication;
+  structuredRequirements: StructuredRequirement[];
   open: boolean;
   onToggle: () => void;
   onReview: (item: HiringApplication) => void;
   onSignOut: () => void;
 }) {
   const { id, candidateName, candidateRole, profileSummary, email, profileLinks, resumeText, evidence, questions, answers, reviewedAt, analysisStatus, hasProfilePhoto, hasResumePdf } = application;
+  const requirementEvidence = evidenceWithAnswers(evidence, questions, answers);
   const decision = reviewedAt ? application.decision : null;
   const [choice, setChoice] = useState<HiringDecision | ''>(decision ?? '');
   const [explanation, setExplanation] = useState(reviewedAt ? application.explanation : '');
@@ -483,11 +624,35 @@ function ApplicationCard({ application, open, onToggle, onReview, onSignOut }: {
       </section>
       <GitHubAnalysisView report={application.githubAnalysis} />
       <section className="evaluation-panel">
-        <h4>Материалы по требованиям</h4>
+        <h4>Требования и подтверждения</h4>
         <p className="analysis-status"><ShieldCheck size={15} />{analysisStatus === 'pending' ? 'ИИ готовит разбор.' : analysisStatus === 'manual_review' ? 'Доступна ручная проверка резюме и ответов.' : 'ИИ подобрал цитаты для проверки.'}</p>
-        <ul className="evidence-list">{evidence.map(item => <li key={item.criterion}><strong>{item.criterion}</strong><p>{item.evidence ? `«${item.evidence}»` : 'Требует проверки'}</p></li>)}</ul>
+        <ul className="evidence-list">{requirementEvidence.map((item, index) => {
+          const statusLabel = item.status === 'confirmed'
+            ? item.source === 'github' ? 'Подтверждён сигнал GitHub' : 'Подтверждено'
+            : item.answer?.trim() ? 'Ответ требует проверки' : 'Нет подтверждения';
+          const structured = structuredRequirements[index];
+          const requirementLabel = structured?.sourceText === item.criterion
+            ? `${structured.technology}${structured.minimumYears === null ? '' : ` · от ${structured.minimumYears} лет`}`
+            : item.criterion;
+          const sourceLabel = item.source === 'github'
+            ? `GitHub${item.sourceLabel ? ` · ${item.sourceLabel}` : ''}`
+            : item.source === 'answer' ? 'Ответ кандидата'
+              : item.source === 'resume' ? 'Резюме' : '';
+          return <li key={item.criterion}>
+            <div className="evidence-requirement-heading">
+              <strong>{requirementLabel}</strong>
+              <span className={`evidence-status ${item.status === 'confirmed' ? 'evidence-status-confirmed' : ''}`}>{statusLabel}</span>
+            </div>
+            {sourceLabel && <span className="evidence-source">Источник: {sourceLabel}</span>}
+            {item.evidence && <p className="evidence-quote">«{item.evidence}»</p>}
+            {item.question && <p className="evidence-question">Вопрос: {item.question}</p>}
+            {item.answer?.trim()
+              ? <p className="evidence-answer">Ответ: {item.answer}</p>
+              : item.question && <p className="evidence-question">Вопрос пропущен</p>}
+            {!item.evidence && !item.answer?.trim() && <p className="evidence-quote">Подтверждение не найдено.</p>}
+          </li>;
+        })}</ul>
       </section>
-      {!!questions.length && <section className="evaluation-panel"><h4>Ответы соискателя</h4><dl className="answer-list">{questions.map((question, index) => <div key={index}><dt>{question}</dt><dd>{answers[index]}</dd></div>)}</dl></section>}
       <form className="review-form" onSubmit={review}>
         <h4>Решение работодателя</h4>
         <label>Статус<select required value={choice} onChange={event => { setChoice(event.target.value as HiringDecision | ''); setSaved(false); }}>

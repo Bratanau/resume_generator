@@ -1,13 +1,14 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { anonymizeCandidateText } from './candidate-privacy.ts';
+import { hasProtectedCandidateAttribute } from './candidate-criteria.ts';
 import { extractCandidateLinks } from './candidate-profile.ts';
 import { emptyGitHubAnalysis, hasGitHubTarget, readGitHubAnalysis, scanPublicGitHubRepositories, type GitHubRepositorySource } from './github-analysis.ts';
 import { fetchHHVacancy, hhVacancyId, mapHHVacancy } from './hh-vacancy.ts';
 import { HiringDatabase } from './hiring-database.ts';
 import { buildClarificationQuestion, findVerifiedEvidence } from './hiring-evidence.ts';
 import type { CandidateDraft, CandidateFeedback, CandidateReceipt, DraftPayload, HiringApplication, HiringEvidence, HiringVacancy, ResumeAnalysis, StructuredRequirement } from './hiring-types.ts';
-import { normalizeRequirementList, requirementNormalizationPrompt } from './vacancy-requirements.ts';
+import { normalizeRequirementList, normalizeVacancyRequirements, vacancyRequirementsPrompt } from './vacancy-requirements.ts';
 
 const dayMs = 24 * 60 * 60 * 1000;
 const sessionMs = 8 * 60 * 60 * 1000;
@@ -32,7 +33,17 @@ type ModelCriterion = {
   criterionIndex?: unknown;
   status?: unknown;
   evidence?: unknown;
+  evidenceSource?: unknown;
   question?: unknown;
+};
+
+type EvidenceMaterial = {
+  source: NonNullable<HiringEvidence['source']>;
+  text: string;
+  sourceLabel?: string;
+  question?: string;
+  answer?: string;
+  criterionIndex?: number;
 };
 
 const screeningInstruction = [
@@ -43,6 +54,9 @@ const screeningInstruction = [
   'Отсутствие сведений означает, что требуется проверка. Не приписывай стаж по одной технологии другой.',
   'Если факт действительно относится к требованию, скопируй из одного источника цельную короткую цитату',
   'со всеми оговорками и отрицаниями. Одна лишь встречаемость слова не подтверждает опыт.',
+  'В evidenceSource укажи ровно один источник подтверждающей цитаты: resume, github или answer.',
+  'GitHub-файлы могут дать предварительный сигнал о соответствии технологии, но не доказывают авторство;',
+  'не приписывай кандидату личный вклад без его ответа. Ответ кандидата оценивай отдельно от кода и резюме.',
   'Для GitHub перечисляй только технологии и практики, подтверждаемые файлами проекта. Уровень навыка —',
   'только предварительный сигнал по публичному коду, а не оценка автора или доказательство личного вклада.',
   'Не выводи высокий уровень по одному dependency или README. Для каждой оценки приведи точную цитату',
@@ -108,7 +122,9 @@ function parseWebsite(value: unknown): string | null {
 }
 
 function criteriaFromInput(value: unknown): string[] {
-  return Array.isArray(value) ? [...new Set(value.map(criterion => text(criterion, 240)).filter(Boolean))].slice(0, 12) : [];
+  const criteria = Array.isArray(value) ? [...new Set(value.map(criterion => text(criterion, 240)).filter(Boolean))] : [];
+  if (criteria.length > 24) throw new Error('Укажите не более 24 требований в каждом списке.');
+  return criteria;
 }
 
 function vacancyFromInput(body: Record<string, unknown>, current?: HiringVacancy): HiringVacancy {
@@ -121,9 +137,9 @@ function vacancyFromInput(body: Record<string, unknown>, current?: HiringVacancy
     throw new Error('Укажите название, описание и хотя бы одно обязательное требование.');
   }
   if (companyWebsite === null) throw new Error('Укажите полный адрес сайта работодателя с http:// или https://.');
-  const sensitive = /(?:^|[^\p{L}])(?:возраст\p{L}*|мужчин\p{L}*|женщин\p{L}*|пол(?:а|у|ом)?|национальност\p{L}*|гражданств\p{L}*|семейн\p{L}*\s+положен\p{L}*|религи\p{L}*|вероисповедан\p{L}*|инвалидност\p{L}*|ориентац\p{L}*|состояни\p{L}*\s+здоров\p{L}*)(?=$|[^\p{L}])/iu;
-  if ([...requiredCriteria, ...preferredCriteria].some(criterion => sensitive.test(criterion))) {
-    throw new Error('Укажите требования к рабочему опыту и навыкам.');
+  const rejectedCriterion = [...requiredCriteria, ...preferredCriteria].find(hasProtectedCandidateAttribute);
+  if (rejectedCriterion) {
+    throw new Error(`Укажите только требования к опыту и навыкам. Критерий «${rejectedCriterion}» содержит личную характеристику кандидата.`);
   }
   return {
     id: current?.id ?? randomUUID(),
@@ -146,14 +162,63 @@ function unconfirmed(criteria: string[]): HiringEvidence[] {
   return criteria.map(criterion => ({ criterion, status: 'not_confirmed', evidence: '' }));
 }
 
-function readEvidence(criteria: string[], modelCriteria: unknown, sources: string[]): HiringEvidence[] {
+function readEvidence(criteria: string[], modelCriteria: unknown, sources: EvidenceMaterial[]): HiringEvidence[] {
   if (!Array.isArray(modelCriteria)) throw new Error('Missing model criteria');
+  const items = modelCriteria as ModelCriterion[];
   return criteria.map((criterion, criterionIndex) => {
-    const item = (modelCriteria as ModelCriterion[]).find(entry => entry?.criterionIndex === criterionIndex);
-    const quote = item?.status === 'confirmed' && typeof item.evidence === 'string'
-      ? findVerifiedEvidence(sources, item.evidence)
-      : null;
-    return { criterion, status: quote ? 'confirmed' : 'not_confirmed', evidence: quote ?? '' };
+    const item = items.find(entry => entry?.criterionIndex === criterionIndex) ?? items[criterionIndex];
+    const preferredSource = item?.evidenceSource === 'resume' || item?.evidenceSource === 'github' || item?.evidenceSource === 'answer'
+      ? item.evidenceSource
+      : undefined;
+    const candidates = sources.filter(source => source.criterionIndex === undefined || source.criterionIndex === criterionIndex);
+    const ordered = preferredSource
+      ? [...candidates.filter(source => source.source === preferredSource), ...candidates.filter(source => source.source !== preferredSource)]
+      : candidates;
+    let matched: { source: EvidenceMaterial; quote: string } | undefined;
+    if (item?.status === 'confirmed' && typeof item.evidence === 'string') {
+      for (const source of ordered) {
+        const quote = findVerifiedEvidence([source.text], item.evidence)
+          ?? (source.source === 'answer' && source.text.replace(/\s+/gu, ' ').trim() === item.evidence.replace(/\s+/gu, ' ').trim()
+            ? source.text.trim()
+            : null);
+        if (quote) {
+          matched = { source, quote };
+          break;
+        }
+      }
+    }
+    return {
+      criterion,
+      status: matched ? 'confirmed' : 'not_confirmed',
+      evidence: matched?.quote ?? '',
+      ...(matched ? {
+        source: matched.source.source,
+        sourceLabel: matched.source.sourceLabel,
+        question: matched.source.question,
+        answer: matched.source.answer,
+      } : {}),
+    };
+  });
+}
+
+function attachQuestionAnswers(
+  criteria: HiringEvidence[],
+  questions: string[],
+  answers: string[],
+  questionCriteriaIndices?: number[],
+): HiringEvidence[] {
+  const indices = questionCriteriaIndices ?? criteria.flatMap((item, index) => item.status === 'confirmed' ? [] : [index]);
+  return criteria.map((item, criterionIndex) => {
+    const questionIndex = indices.indexOf(criterionIndex);
+    if (questionIndex < 0) return item;
+    return {
+      ...item,
+      question: questions[questionIndex] ?? '',
+      answer: answers[questionIndex] ?? '',
+      ...(answers[questionIndex]?.trim() && item.status !== 'confirmed'
+        ? { source: 'answer' as const, sourceLabel: 'Ответ кандидата' }
+        : {}),
+    };
   });
 }
 
@@ -171,6 +236,7 @@ function candidateDraft(payload: DraftPayload) {
     candidateName: payload.candidateName,
     analysis: payload.analysis,
     answers: payload.answers,
+    skippedQuestions: payload.skippedQuestions ?? payload.analysis.questions.map(() => false),
     candidateFeedback: payload.candidateFeedback ?? null,
   };
 }
@@ -201,24 +267,45 @@ function readCandidateFeedback(value: unknown): CandidateFeedback | null {
   };
 }
 
-async function normalizeRequirements(
-  criteria: string[],
+async function normalizeVacancyCriteria(
+  title: string,
+  description: string,
+  requiredCriteria: string[],
+  preferredCriteria: string[],
   generate?: HiringOptions['generate'],
-): Promise<StructuredRequirement[]> {
-  if (!generate) return normalizeRequirementList(criteria);
+): Promise<ReturnType<typeof normalizeVacancyRequirements>> {
+  if (!generate) return normalizeVacancyRequirements(requiredCriteria, preferredCriteria);
+  let model: Record<string, unknown>;
   try {
-    const model = await generate(requirementNormalizationPrompt(criteria), 'Преобразуй требования точно. Не делай выводов о пригодности кандидатов.', 1600);
-    return normalizeRequirementList(criteria, model.requirements);
+    model = await generate(
+      vacancyRequirementsPrompt(title, description, requiredCriteria, preferredCriteria),
+      'Преобразуй требования точно. Не делай выводов о пригодности кандидатов и не добавляй неподтверждённые требования.',
+      4000,
+    );
   } catch {
-    console.warn('Hiring: requirement normalization unavailable; manual review is required');
-    return normalizeRequirementList(criteria).map(requirement => ({ ...requirement, needsReview: true }));
+    console.warn('Hiring: vacancy requirement analysis unavailable; manual review is required');
+    const fallback = normalizeVacancyRequirements(requiredCriteria, preferredCriteria);
+    return {
+      ...fallback,
+      structuredRequirements: fallback.structuredRequirements.map(requirement => ({ ...requirement, needsReview: true })),
+    };
   }
+  const result = normalizeVacancyRequirements(requiredCriteria, preferredCriteria, model);
+  if (result.requiredCriteria.length > 24 || result.preferredCriteria.length > 24) {
+    throw new Error('Укажите не более 24 требований в каждом списке после проверки предложений ИИ.');
+  }
+  return result;
 }
 
 function readAnswers(body: Record<string, unknown>, count: number): string[] | null {
   if (!Array.isArray(body.answers) || body.answers.length !== count) return null;
   if (body.answers.some(answer => typeof answer !== 'string' || answer.length > 2000)) return null;
   return body.answers.map(answer => answer.trim());
+}
+
+function readSkippedQuestions(value: unknown, count: number): boolean[] | null {
+  if (!Array.isArray(value) || value.length !== count || value.some(skipped => typeof skipped !== 'boolean')) return null;
+  return value;
 }
 
 function safeProfilePhoto(value: unknown): string {
@@ -292,7 +379,10 @@ export function createHiringRouter(options: HiringOptions): Router {
   router.get('/public/vacancies/:vacancyId', (req, res) => {
     const vacancy = database.getVacancy(req.params.vacancyId);
     if (!vacancy) return res.status(404).json({ error: 'Вакансия не найдена. Проверьте ссылку.' });
-    return res.json({ vacancy });
+    const structuredRequirements = vacancy.structuredRequirements.length
+      ? vacancy.structuredRequirements
+      : normalizeRequirementList(vacancy.requiredCriteria);
+    return res.json({ vacancy: { ...vacancy, structuredRequirements } });
   });
 
   router.post('/public/invitations/lookup', rateLimit(10, 15 * 60 * 1000), (req, res) => {
@@ -306,13 +396,43 @@ export function createHiringRouter(options: HiringOptions): Router {
     return res.json({ vacancy });
   });
 
+  router.post('/vacancies/normalize-requirements', requireHr, rateLimit(10, 15 * 60 * 1000), async (req, res) => {
+    try {
+      const title = text(req.body?.title, 120);
+      const description = text(req.body?.description, 3000);
+      const requiredCriteria = criteriaFromInput(req.body?.requiredCriteria);
+      const preferredCriteria = criteriaFromInput(req.body?.preferredCriteria);
+      if (!title || !description) return res.status(422).json({ error: 'Укажите название и описание вакансии.' });
+      const result = await normalizeVacancyCriteria(title, description, requiredCriteria, preferredCriteria, generate);
+      const rejectedCriterion = [...result.requiredCriteria, ...result.preferredCriteria].find(hasProtectedCandidateAttribute);
+      if (rejectedCriterion) return res.status(422).json({ error: `Критерий «${rejectedCriterion}» содержит личную характеристику кандидата.` });
+      return res.json(result);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Укажите')) {
+        return res.status(422).json({ error: error.message });
+      }
+      return res.status(422).json({ error: 'Не удалось подготовить список требований. Проверьте поля и попробуйте ещё раз.' });
+    }
+  });
+
   router.post('/vacancies/import-hh', requireHr, rateLimit(10, 15 * 60 * 1000), async (req, res) => {
     const id = hhVacancyId(req.body?.url);
     if (!id) return res.status(422).json({ error: 'Вставьте ссылку на опубликованную вакансию hh.ru.' });
     try {
       const imported = mapHHVacancy(await loadHHVacancy(id));
-      const structuredRequirements = await normalizeRequirements(imported.requiredCriteria, generate);
-      return res.json({ vacancy: { ...imported, structuredRequirements } });
+      const result = await normalizeVacancyCriteria(
+        imported.title,
+        imported.description,
+        imported.requiredCriteria,
+        imported.preferredCriteria,
+        generate,
+      );
+      return res.json({ vacancy: {
+        ...imported,
+        requiredCriteria: result.requiredCriteria,
+        preferredCriteria: result.preferredCriteria,
+        structuredRequirements: result.structuredRequirements,
+      } });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Не удалось импортировать вакансию HH.';
       return res.status(502).json({ error: message });
@@ -320,10 +440,28 @@ export function createHiringRouter(options: HiringOptions): Router {
   });
 
   router.get('/vacancies', requireHr, (_req, res) => res.json({ vacancies: database.listVacancies() }));
+  router.delete('/vacancies/:vacancyId', requireHr, (req, res) => {
+    if (!database.deleteVacancy(req.params.vacancyId)) {
+      return res.status(404).json({ error: 'Вакансия не найдена.' });
+    }
+    return res.json({ deleted: true });
+  });
+
   router.post('/vacancies', requireHr, async (req, res, next) => {
     try {
       const vacancy = vacancyFromInput(req.body ?? {});
-      vacancy.structuredRequirements = await normalizeRequirements(vacancy.requiredCriteria, generate);
+      const result = await normalizeVacancyCriteria(
+        vacancy.title,
+        vacancy.description,
+        vacancy.requiredCriteria,
+        vacancy.preferredCriteria,
+        generate,
+      );
+      const rejectedCriterion = [...result.requiredCriteria, ...result.preferredCriteria].find(hasProtectedCandidateAttribute);
+      if (rejectedCriterion) throw new Error(`Укажите только требования к опыту и навыкам. Критерий «${rejectedCriterion}» содержит личную характеристику кандидата.`);
+      vacancy.requiredCriteria = result.requiredCriteria;
+      vacancy.preferredCriteria = result.preferredCriteria;
+      vacancy.structuredRequirements = result.structuredRequirements;
       database.insertVacancy(vacancy);
       return res.status(201).json({ vacancy });
     } catch (error) {
@@ -349,7 +487,18 @@ export function createHiringRouter(options: HiringOptions): Router {
       const current = database.getVacancy(req.params.vacancyId);
       if (!current) return res.status(404).json({ error: 'Вакансия не найдена.' });
       const vacancy = vacancyFromInput(req.body ?? {}, current);
-      vacancy.structuredRequirements = await normalizeRequirements(vacancy.requiredCriteria, generate);
+      const result = await normalizeVacancyCriteria(
+        vacancy.title,
+        vacancy.description,
+        vacancy.requiredCriteria,
+        vacancy.preferredCriteria,
+        generate,
+      );
+      const rejectedCriterion = [...result.requiredCriteria, ...result.preferredCriteria].find(hasProtectedCandidateAttribute);
+      if (rejectedCriterion) throw new Error(`Укажите только требования к опыту и навыкам. Критерий «${rejectedCriterion}» содержит личную характеристику кандидата.`);
+      vacancy.requiredCriteria = result.requiredCriteria;
+      vacancy.preferredCriteria = result.preferredCriteria;
+      vacancy.structuredRequirements = result.structuredRequirements;
       database.updateVacancy(vacancy);
       return res.json({ vacancy });
     } catch (error) {
@@ -538,11 +687,19 @@ export function createHiringRouter(options: HiringOptions): Router {
         return res.status(422).json({ error: 'Не удалось прочитать резюме. Для скана PDF вставьте текст резюме в форму.' });
       }
 
+      const requirementProfile = vacancy.structuredRequirements.length
+        ? vacancy.structuredRequirements
+        : normalizeRequirementList(vacancy.requiredCriteria);
+      const fallbackQuestions = requirementProfile
+        .map((requirement, criterionIndex) => ({ requirement, criterionIndex }));
       let analysis: ResumeAnalysis = {
         candidateRole: '',
         summary: '',
         criteria: unconfirmed(vacancy.requiredCriteria),
-        questions: vacancy.requiredCriteria.map(buildClarificationQuestion),
+        questions: fallbackQuestions.map(({ requirement }) =>
+          requirement.question || buildClarificationQuestion(requirement.sourceText)),
+        structuredRequirements: requirementProfile,
+        questionCriteriaIndices: fallbackQuestions.map(({ criterionIndex }) => criterionIndex),
         assisted: false,
         githubAnalysis: emptyGitHubAnalysis(),
       };
@@ -590,46 +747,75 @@ export function createHiringRouter(options: HiringOptions): Router {
               ),
             })),
           }));
-          const model = await generate(`Сопоставь резюме с машиночитаемым профилем обязательных требований и подготовь не более трёх коротких вопросов только по настоящим пробелам.
-Если в резюме явно указан релевантный опыт с нужной технологией и стаж не меньше минимального, сразу поставь status="confirmed", приведи дословную цитату и НЕ задавай вопрос по этому требованию. Например, для ROS 2 минимум 5 лет запись «ROS2 — 5 лет коммерческой разработки» подтверждает требование и не требует уточнения. Если стаж ниже порога, неизвестен или относится к другой технологии — не подтверждай, а задай короткий вопрос. Не считай упоминание технологии без контекста опыта достаточным.
+          const evidenceMaterials: EvidenceMaterial[] = [
+            { source: 'resume', text: resumeText, sourceLabel: 'Резюме' },
+            ...githubSources.flatMap(source => source.documents.map(document => ({
+              source: 'github' as const,
+              text: document.content,
+              sourceLabel: `${source.name} · ${document.name}`,
+            }))),
+          ];
+          const model = await generate(`Сопоставь резюме и публичные файлы GitHub с машиночитаемым профилем обязательных требований. Для каждого критерия определи источник и нужно ли задавать кандидату уточняющий вопрос.
+Если в резюме явно указан релевантный опыт с нужной технологией и стаж не меньше минимального, поставь status="confirmed", evidenceSource="resume", приведи дословную цитату и не задавай вопрос. Если файл публичного репозитория напрямую подтверждает применение технологии или практики, можно поставить status="confirmed", evidenceSource="github" и привести точную цитату; это только технический сигнал и не доказывает авторство или личный вклад. Если стаж ниже порога, неизвестен, технология лишь упомянута как зависимость или относится к другому критерию — поставь status="not_confirmed" и задай короткий вопрос. Не считай одно упоминание технологии без контекста достаточным.
+Для каждого обязательного критерия, который не подтверждён резюме или GitHub, обязательно задай вопрос о недостающем опыте или навыке. Не устанавливай лимит на число вопросов; вопросов должно быть столько, сколько неподтверждённых требований. Объединяй только тесно связанные уточнения.
 Репозитории GitHub — только дополнительный контекст для точечных вопросов. Не подтверждай требования по одному факту наличия репозитория, языка или зависимости.
-Для каждого репозитория опиши назначение, архитектуру и инженерные практики; перечисли наблюдаемые сигналы тестирования, CI/CD, документации и развёртывания. Составь несколько предметных вопросов, чтобы проверить личный вклад кандидата.
-Верни {"candidateRole":"","summary":"","criteria":[{"criterionIndex":0,"status":"confirmed или not_confirmed","evidence":"","question":""}],"githubAnalysis":{"summary":"","repositories":[{"url":"","summary":"","architecture":[{"name":"","evidence":"точная цитата из файла"}],"practices":[{"name":"","evidence":"точная цитата из файла"}],"engineeringSignals":[{"name":"","evidence":"точная цитата из файла"}],"verificationQuestions":[""],"skills":[{"technology":"","level":"foundational|working|advanced|insufficient_evidence","evidence":"точная цитата из файла"}]}]}}.
+Для каждого репозитория опиши назначение и реализованные задачи, а также наиболее интересное техническое решение: укажи distinction и дословную distinctionEvidence из файла. Назови обнаруженные frameworks, libraries, tools и конкретные архитектурные/design patterns только при наличии доказательств в переданных файлах. Оцени уровень сигнала по каждой технологии и объясни его цитатой; отличай наличие зависимости от использования в коде. Перечисли практики разработки, тестирование, CI/CD, документацию и развёртывание. Составь предметные вопросы, чтобы проверить личный вклад кандидата.
+Верни {"candidateRole":"","summary":"","criteria":[{"criterionIndex":0,"status":"confirmed или not_confirmed","evidenceSource":"resume|github","evidence":"","question":""}],"githubAnalysis":{"summary":"","repositories":[{"url":"","summary":"назначение и реализованные задачи","distinction":"интересное решение или пустая строка","distinctionEvidence":"точная цитата из файла","architecture":[{"name":"","evidence":"точная цитата из файла"}],"practices":[{"name":"","evidence":"точная цитата из файла"}],"engineeringSignals":[{"name":"","evidence":"точная цитата из файла"}],"verificationQuestions":[""],"skills":[{"technology":"","level":"foundational|working|advanced|insufficient_evidence","evidence":"точная цитата из файла"}]}]}}.
 Оцени уровень только как предварительный сигнал по предоставленным публичным файлам; не утверждай, что кандидат лично написал код. Уровень advanced требует нескольких конкретных признаков реализации, а не одного README или зависимости. Не выдавай отсутствие файла в ограниченной выборке за доказательство отсутствия практики. Для каждой архитектурной, инженерной и skill-оценки приведи дословную цитату из переданного файла.
 Данные: ${JSON.stringify({
             title: vacancy.title,
             description: vacancy.description,
             required: vacancy.requiredCriteria,
-            structuredRequirements: vacancy.structuredRequirements,
+            structuredRequirements: requirementProfile,
             resume: anonymizeCandidateText(resumeText, candidateName, email),
             githubRepositories: githubData,
           })}`, screeningInstruction, githubSources.length ? 5000 : 3000);
-          const criteria = readEvidence(vacancy.requiredCriteria, model.criteria, [resumeText]);
-          const modelItems = model.criteria as ModelCriterion[];
+          const githubAnalysis = githubSources.length
+            ? readGitHubAnalysis(model.githubAnalysis, githubSources, githubMessage)
+            : analysis.githubAnalysis;
+          analysis.githubAnalysis = githubAnalysis;
+          const criteriaAvailable = Array.isArray(model.criteria);
+          const criteria = criteriaAvailable
+            ? readEvidence(vacancy.requiredCriteria, model.criteria, evidenceMaterials)
+            : unconfirmed(vacancy.requiredCriteria);
+          const modelItems = criteriaAvailable ? model.criteria as ModelCriterion[] : [];
           analysis = {
             candidateRole: text(model.candidateRole, 120),
             summary: text(model.summary, 800),
             criteria,
             questions: criteria.flatMap((criterion, index) => {
               if (criterion.status === 'confirmed') return [];
-              const question = text(modelItems.find(item => item?.criterionIndex === index)?.question, 400);
-              return [question || buildClarificationQuestion(criterion.criterion)];
-            }).slice(0, 3),
-            assisted: true,
-            githubAnalysis: githubSources.length
-              ? readGitHubAnalysis(model.githubAnalysis, githubSources, githubMessage)
-              : analysis.githubAnalysis,
+              const modelItem = modelItems.find(item => item?.criterionIndex === index) ?? modelItems[index];
+              const question = text(modelItem?.question, 400);
+              return [question || requirementProfile[index]?.question || buildClarificationQuestion(criterion.criterion)];
+            }),
+            structuredRequirements: requirementProfile,
+            questionCriteriaIndices: criteria.flatMap((criterion, index) => {
+              if (criterion.status === 'confirmed') return [];
+              return [index];
+            }),
+            assisted: criteriaAvailable,
+            githubAnalysis,
           };
         } catch {
           console.warn('Hiring: resume analysis unavailable, standard questions used');
-          if (githubSources.length) {
+          if (githubSources.length && analysis.githubAnalysis.status !== 'analyzed') {
             analysis.githubAnalysis = readGitHubAnalysis(undefined, githubSources, githubMessage);
           }
         }
       }
 
       const token = randomBytes(32).toString('base64url');
-      const payload: DraftPayload = { vacancy, candidateName, email, resumeText, consentAt, analysis, answers: analysis.questions.map(() => '') };
+      const payload: DraftPayload = {
+        vacancy,
+        candidateName,
+        email,
+        resumeText,
+        consentAt,
+        analysis,
+        answers: analysis.questions.map(() => ''),
+        skippedQuestions: analysis.questions.map(() => false),
+      };
       payload.resumePdfBase64 = resumePdfBase64;
       payload.profilePhoto = profilePhoto;
       const saved = database.saveDraft(
@@ -655,7 +841,12 @@ export function createHiringRouter(options: HiringOptions): Router {
     if (!draft?.payload) return res.status(404).json({ error: 'Черновик недоступен.' });
     const answers = readAnswers(req.body ?? {}, draft.payload.analysis.questions.length);
     if (!answers) return res.status(422).json({ error: 'Проверьте ответы. Допустимо до 2000 символов в каждом.' });
-    database.updateDraftAnswers(draft.id, { ...draft.payload, answers });
+    const body = req.body ?? {};
+    const skippedQuestions = body.skippedQuestions === undefined
+      ? draft.payload.skippedQuestions ?? answers.map(() => false)
+      : readSkippedQuestions(body.skippedQuestions, answers.length);
+    if (!skippedQuestions) return res.status(422).json({ error: 'Некорректный статус пропуска вопроса.' });
+    database.updateDraftAnswers(draft.id, { ...draft.payload, answers, skippedQuestions });
     return res.json({ saved: true });
   });
 
@@ -667,8 +858,16 @@ export function createHiringRouter(options: HiringOptions): Router {
     if (!database.getVacancy(draft.vacancyId)?.acceptingApplications) {
       return res.status(409).json({ error: 'Приём откликов по этой вакансии закрыт.' });
     }
-    const answers = readAnswers(req.body ?? {}, payload.analysis.questions.length);
-    if (!answers || answers.some(answer => !answer)) return res.status(422).json({ error: 'Ответьте на все вопросы.' });
+    const body = req.body ?? {};
+    const answers = readAnswers(body, payload.analysis.questions.length);
+    if (!answers) return res.status(422).json({ error: 'Проверьте ответы. Допустимо до 2000 символов в каждом.' });
+    const skippedQuestions = body.skippedQuestions === undefined
+      ? payload.skippedQuestions ?? answers.map(() => false)
+      : readSkippedQuestions(body.skippedQuestions, answers.length);
+    if (!skippedQuestions) return res.status(422).json({ error: 'Некорректный статус пропуска вопроса.' });
+    if (answers.some((answer, index) => !answer && !skippedQuestions[index])) {
+      return res.status(422).json({ error: 'Ответьте на вопрос или пропустите его.' });
+    }
     const now = Date.now();
     const application: HiringApplication = {
       id: draft.id,
@@ -689,7 +888,12 @@ export function createHiringRouter(options: HiringOptions): Router {
       answers,
       decision: null,
       explanation: '',
-      evidence: payload.analysis.criteria,
+      evidence: attachQuestionAnswers(
+        payload.analysis.criteria,
+        payload.analysis.questions,
+        answers,
+        payload.analysis.questionCriteriaIndices,
+      ),
       analysisStatus: generate ? 'pending' : 'manual_review',
       reviewedAt: '',
       submittedAt: new Date(now).toISOString(),
@@ -705,21 +909,73 @@ export function createHiringRouter(options: HiringOptions): Router {
     let evidence = application.evidence;
     let status: 'ready' | 'manual_review' = 'manual_review';
     try {
+     const githubMaterials: EvidenceMaterial[] = application.githubAnalysis.repositories.flatMap(repository => [
+       ...repository.skills,
+       ...repository.architecture,
+       ...repository.practices,
+       ...repository.engineeringSignals,
+     ].filter(item => item.evidence).map(item => ({
+       source: 'github' as const,
+       text: item.evidence,
+       sourceLabel: repository.name,
+     })));
+     const answerMaterials: EvidenceMaterial[] = application.evidence.flatMap((item, criterionIndex) =>
+       item.question && item.answer?.trim()
+         ? [{
+           source: 'answer' as const,
+           text: item.answer,
+           sourceLabel: 'Ответ кандидата',
+           question: item.question,
+           answer: item.answer,
+           criterionIndex,
+         }]
+         : []);
       const response = await generate!(`Извлеки проверяемые цитаты по обязательным требованиям.
-Верни {"evidence":[{"criterionIndex":0,"status":"confirmed или not_confirmed","evidence":""}]}.
-Если ответ кандидата противоречит ранее найденной цитате из резюме, не подтверждай требование автоматически: отметь, что факт требует проверки HR. Не делай вывод о решении по найму.
+Для каждого критерия верни evidenceSource ("resume", "github" или "answer"), из которого взята дословная цитата. Ответ кандидата считай отдельным источником: приложи связанный вопрос и полный ответ в данных. Если ответ содержит релевантный факт, укажи evidenceSource="answer"; если не подтверждает или противоречит резюме/GitHub, status="not_confirmed". GitHub — только технический сигнал, не доказательство авторства. Не делай вывод о решении по найму.
+Верни {"evidence":[{"criterionIndex":0,"status":"confirmed или not_confirmed","evidenceSource":"resume|github|answer","evidence":""}]}.
+Если ответ кандидата противоречит ранее найденной цитате из резюме или GitHub, не подтверждай требование автоматически: отметь, что факт требует проверки HR.
 Данные: ${JSON.stringify({
   title: vacancy.title,
   description: vacancy.description,
   required: vacancy.requiredCriteria,
-    structuredRequirements: vacancy.structuredRequirements,
-    resume: anonymizeCandidateText(application.resumeText, application.candidateName, application.email),
-    answers: application.questions.map((question, index) => ({
-      question,
-      answer: anonymizeCandidateText(application.answers[index], application.candidateName, application.email),
-    })),
+  structuredRequirements: vacancy.structuredRequirements,
+  resume: anonymizeCandidateText(application.resumeText, application.candidateName, application.email),
+  githubEvidence: githubMaterials.map(source => ({ label: source.sourceLabel, evidence: source.text })),
+  answers: application.evidence.flatMap((item, index) => item.question ? [{
+    criterionIndex: index,
+    question: item.question,
+    answer: anonymizeCandidateText(item.answer ?? '', application.candidateName, application.email),
+  }] : []),
 })}`, screeningInstruction);
-      evidence = readEvidence(vacancy.requiredCriteria, response.evidence, [application.resumeText, ...application.answers]);
+     const materials: EvidenceMaterial[] = [
+       { source: 'resume', text: application.resumeText, sourceLabel: 'Резюме' },
+       ...githubMaterials,
+       ...answerMaterials,
+     ];
+     const evaluated = readEvidence(vacancy.requiredCriteria, response.evidence, materials);
+     evidence = evaluated.map((item, index) => {
+       const previous = application.evidence[index];
+       const context = {
+         question: previous.question,
+         answer: previous.answer,
+       };
+       if (item.status === 'confirmed') return { ...item, ...context };
+       if (previous.answer?.trim()) {
+         return {
+           ...item,
+           ...context,
+           source: 'answer',
+           sourceLabel: 'Ответ кандидата',
+         };
+       }
+       return {
+         ...item,
+         ...context,
+         source: item.source ?? previous.source,
+         sourceLabel: item.sourceLabel ?? previous.sourceLabel,
+         evidence: item.evidence || previous.evidence,
+       };
+     });
       status = 'ready';
     } catch {
       console.warn('Hiring: final analysis unavailable, application retained for manual review');

@@ -10,7 +10,7 @@ import express from 'express';
 import { HiringDatabase } from '../hiring-database.ts';
 import { createHiringRouter } from '../hiring-routes.ts';
 import type { GitHubRepositorySource } from '../github-analysis.ts';
-import type { HiringVacancy } from '../hiring-types.ts';
+import type { HiringVacancy, ResumeAnalysis } from '../hiring-types.ts';
 
 test('keeps hiring private, saves applications once and leaves the decision to HR when AI fails', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'cvision-routes-'));
@@ -18,7 +18,9 @@ test('keeps hiring private, saves applications once and leaves the decision to H
   const criterion = 'От 3 лет опыта разработки на React';
   const contradictoryAnswer = 'У меня нет опыта работы с React. Я 5 лет работал с Java.';
   let failInitialAnalysis = false;
+  let omitCriteriaFromInitialAnalysis = false;
   let confirmResumeRequirement = false;
+  let confirmGitHubRequirement = false;
   let evaluationCount = 0;
   let feedbackPrompt = '';
   let finishEvaluation!: (value: Record<string, unknown>) => void;
@@ -64,22 +66,53 @@ test('keeps hiring private, saves applications once and leaves the decision to H
       photo: profilePhoto,
     }),
     async generate(prompt) {
-      if (prompt.startsWith('Преобразуй каждое требование')) {
+      if (prompt.startsWith('Проанализируй текст вакансии и два списка работодателя')) {
+        const requiredText = prompt.match(/Обязательные требования работодателя: ([^\r\n]*)/u)?.[1] ?? '[]';
+        const preferredText = prompt.match(/Желательные требования работодателя: ([^\r\n]*)/u)?.[1] ?? '[]';
+        const requiredCriteria = JSON.parse(requiredText) as string[];
+        const preferredCriteria = JSON.parse(preferredText) as string[];
+        const sourceCriteria = requiredCriteria.length
+          ? requiredCriteria
+          : prompt.includes('Требуется знание ROS2 не менее пяти лет.')
+            ? ['Знание ROS2 не менее пяти лет']
+            : [];
         return {
-          requirements: [{
-            criterionIndex: 0,
-            technology: 'React',
-            minimumYears: 3,
-            question: 'Сколько лет вы применяете React?',
-            needsReview: false,
-          }],
+          required: sourceCriteria.map(sourceText => {
+            const react = /react/iu.test(sourceText);
+            const ros2 = /ros\s*2/iu.test(sourceText);
+            return {
+              sourceText,
+              normalizedText: react ? 'React — от 3 лет' : ros2 ? 'ROS 2 — от 5 лет' : sourceText,
+              technology: react ? 'React' : ros2 ? 'ROS 2' : sourceText,
+              minimumYears: react ? 3 : ros2 ? 5 : null,
+              question: react ? 'Сколько лет вы применяете React?' : ros2 ? 'Сколько лет вы применяете ROS 2?' : `Расскажите о ${sourceText}.`,
+              needsReview: false,
+            };
+          }),
+          preferred: preferredCriteria,
         };
       }
       if (prompt.startsWith('Сопоставь резюме')) {
         if (failInitialAnalysis) throw new Error('test outage');
+        if (omitCriteriaFromInitialAnalysis) {
+          return {
+            candidateRole: 'Frontend',
+            githubAnalysis: {
+              summary: 'Публичный проект с React.',
+              repositories: [{
+                url: githubUrl,
+                summary: 'Клиентское приложение.',
+                practices: [],
+                skills: [{ technology: 'React', level: 'working', evidence: '"react":"^19.0.0"' }],
+              }],
+            },
+          };
+        }
         return {
           candidateRole: 'Frontend',
-          criteria: [confirmResumeRequirement
+          criteria: [confirmGitHubRequirement
+            ? { criterionIndex: 0, status: 'confirmed', evidenceSource: 'github', evidence: '"react":"^19.0.0"' }
+            : confirmResumeRequirement
             ? { criterionIndex: 0, status: 'confirmed', evidence: 'Пять лет коммерческого опыта разработки интерфейсов на React.' }
             : { criterionIndex: 0, status: 'not_confirmed', question: 'Сколько лет вы разрабатывали на React?' }],
           githubAnalysis: {
@@ -150,15 +183,36 @@ test('keeps hiring private, saves applications once and leaves the decision to H
   const session = await request('/session', 'POST', 200, { password: 'test-password' });
   assert.match(session.headers.get('set-cookie') ?? '', /HttpOnly; SameSite=Strict/u);
   cookie = session.headers.get('set-cookie')!.split(';')[0];
+  const rejectedCriterion = await request('/vacancies', 'POST', 422, {
+    ...vacancyPayload,
+    requiredCriteria: ['Возраст до 35 лет'],
+  });
+  assert.match(rejectedCriterion.body.error, /Возраст до 35 лет/u);
   const importedHH = await request('/vacancies/import-hh', 'POST', 200, { url: 'https://spb.hh.ru/vacancy/123456789' });
   assert.equal(importedHH.body.vacancy.title, 'Инженер');
   assert.equal(importedHH.body.vacancy.companyWebsite, 'https://company.example/');
-  assert(importedHH.body.vacancy.requiredCriteria.includes('Опыт с React'));
+  assert(importedHH.body.vacancy.requiredCriteria.includes('React — от 3 лет'));
   assert(importedHH.body.vacancy.structuredRequirements.length > 0);
+  const normalizedPreview = await request('/vacancies/normalize-requirements', 'POST', 200, {
+    title: 'Инженер ROS2',
+    description: 'Требуется знание ROS2 не менее пяти лет.',
+    requiredCriteria: [],
+    preferredCriteria: [],
+  });
+  assert.deepEqual(normalizedPreview.body.requiredCriteria, ['ROS 2 — от 5 лет']);
+  assert.equal(normalizedPreview.body.assisted, true);
   const result = await request('/vacancies', 'POST', 201, vacancyPayload);
   const vacancy: HiringVacancy = result.body.vacancy;
   assert.equal(vacancy.structuredRequirements[0].technology, 'React');
   assert.equal(vacancy.structuredRequirements[0].minimumYears, 3);
+  const manualCriteria = Array.from({ length: 13 }, (_value, index) => `Навык ${index + 1}`);
+  const expandedVacancy = await request('/vacancies', 'POST', 201, { ...vacancyPayload, requiredCriteria: manualCriteria });
+  assert.equal(expandedVacancy.body.vacancy.requiredCriteria.length, 13);
+  cookie = '';
+  await request('/vacancies/' + expandedVacancy.body.vacancy.id, 'DELETE', 401);
+  cookie = session.headers.get('set-cookie')!.split(';')[0];
+  await request('/vacancies/' + expandedVacancy.body.vacancy.id, 'DELETE', 200);
+  await request('/public/vacancies/' + expandedVacancy.body.vacancy.id, 'GET', 404);
   const hrCookie = cookie;
   cookie = '';
   await request(`/vacancies/${vacancy.id}/invitations`, 'POST', 401);
@@ -185,6 +239,16 @@ test('keeps hiring private, saves applications once and leaves the decision to H
   assert.equal(draft.draft.analysis.assisted, true);
   assert.equal(draft.draft.analysis.githubAnalysis.status, 'analyzed');
   assert.equal(draft.draft.analysis.githubAnalysis.repositories[0].skills[0].technology, 'React');
+  omitCriteriaFromInitialAnalysis = true;
+  const partialAnalysis = await request('/analyze', 'POST', 201, {
+    ...candidate,
+    invitationCode: undefined,
+    consent: true,
+  });
+  assert.equal(partialAnalysis.body.draft.analysis.assisted, false);
+  assert.equal(partialAnalysis.body.draft.analysis.githubAnalysis.status, 'analyzed');
+  assert.equal(partialAnalysis.body.draft.analysis.questions.length, 1);
+  omitCriteriaFromInitialAnalysis = false;
   const feedback = await request('/candidate-feedback', 'POST', 200, undefined, draft.token);
   assert.equal(feedback.body.feedback.githubSuggestions[0], 'Опишите проект app и укажите свой реальный вклад.');
   assert(!feedbackPrompt.includes('candidate@example.test'));
@@ -208,8 +272,19 @@ test('keeps hiring private, saves applications once and leaves the decision to H
   });
   assert.equal(confirmedDraft.body.draft.analysis.criteria[0].status, 'confirmed');
   assert.equal(confirmedDraft.body.draft.analysis.criteria[0].evidence, 'Пять лет коммерческого опыта разработки интерфейсов на React.');
+  assert.equal(confirmedDraft.body.draft.analysis.criteria[0].source, 'resume');
   assert.deepEqual(confirmedDraft.body.draft.analysis.questions, []);
   confirmResumeRequirement = false;
+  confirmGitHubRequirement = true;
+  const githubConfirmed = await request('/analyze', 'POST', 201, {
+    ...candidate,
+    invitationCode: undefined,
+    consent: true,
+  });
+  assert.equal(githubConfirmed.body.draft.analysis.criteria[0].status, 'confirmed');
+  assert.equal(githubConfirmed.body.draft.analysis.criteria[0].source, 'github');
+  assert.equal(githubConfirmed.body.draft.analysis.criteria[0].sourceLabel, 'app · package.json');
+  confirmGitHubRequirement = false;
 
   cookie = hrCookie;
   await request('/vacancies/' + vacancy.id, 'PUT', 200, { ...vacancyPayload, requiredCriteria: ['Обновлённое требование'] });
@@ -288,4 +363,138 @@ test('keeps hiring private, saves applications once and leaves the decision to H
   db.purgeExpired(new Date(Date.now() + 31 * 86400_000).toISOString());
   await request('/draft', 'GET', 404, undefined, draft.token);
   assert.equal(db.listApplications(vacancy.id).length, 0);
+});
+
+test('asks normalized questions and explains unavailable AI features when YandexGPT is not configured', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'cvision-no-ai-'));
+  const db = await HiringDatabase.open(path.join(directory, 'audit.sqlite'));
+  db.insertVacancy({
+    id: 'legacy-vacancy',
+    title: 'Инженер ROS',
+    companyName: 'Компания',
+    companyWebsite: '',
+    description: 'Разработка робототехнических систем.',
+    location: '',
+    employmentType: '',
+    salaryRange: '',
+    requiredCriteria: ['Зание рос2 не менее пяти лет', 'Умение работать в команде'],
+    preferredCriteria: [],
+    structuredRequirements: [],
+    createdAt: new Date().toISOString(),
+    acceptingApplications: true,
+  });
+
+  const app = express();
+  app.use(express.json());
+  app.use('/api/hiring', createHiringRouter({
+    database: db,
+    demoMode: false,
+    hrPassword: 'test-password',
+    secureCookie: false,
+    extractPdf: async () => ({ text: '' }),
+  }));
+  const server = createServer(app);
+  t.after(async () => {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+    db.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/hiring`;
+  const response = await fetch(base + '/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      vacancyId: 'legacy-vacancy',
+      candidateName: 'Тестовый кандидат',
+      email: 'candidate@example.test',
+      resumeText: 'Разрабатывал ПО для робототехнических систем. GitHub: https://github.com/candidate/project',
+      consent: true,
+    }),
+  });
+  assert.equal(response.status, 201);
+  const { token, draft } = await response.json() as {
+    token: string;
+    draft: { analysis: ResumeAnalysis };
+  };
+  assert.equal(draft.analysis.assisted, false);
+  assert.equal(draft.analysis.questions.length, 2);
+  assert.match(draft.analysis.questions[0], /ROS 2/u);
+  assert.doesNotMatch(draft.analysis.questions[0], /зание|рос2/iu);
+  assert.match(draft.analysis.questions[1], /команде/u);
+  assert.match(draft.analysis.githubAnalysis.message, /YandexGPT/u);
+
+  const feedback = await fetch(base + '/candidate-feedback', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(feedback.status, 503);
+  assert.match((await feedback.json() as { error: string }).error, /AI-анализ не настроен/u);
+
+  db.insertVacancy({
+    id: 'four-question-vacancy',
+    title: 'Разработчик',
+    companyName: 'Компания',
+    companyWebsite: '',
+    description: 'Создание программных продуктов.',
+    location: '',
+    employmentType: '',
+    salaryRange: '',
+    requiredCriteria: ['Знание React', 'Знание Python', 'Знание Docker', 'Знание PostgreSQL'],
+    preferredCriteria: [],
+    structuredRequirements: [],
+    createdAt: new Date().toISOString(),
+    acceptingApplications: true,
+  });
+  const manyQuestionsResponse = await fetch(base + '/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      vacancyId: 'four-question-vacancy',
+      candidateName: 'Тестовый кандидат',
+      email: 'candidate@example.test',
+      resumeText: 'Разрабатывал и запускал веб-приложения в небольшой продуктовой команде.',
+      consent: true,
+    }),
+  });
+  assert.equal(manyQuestionsResponse.status, 201);
+  const manyQuestionsDraft = await manyQuestionsResponse.json() as {
+    token: string;
+    draft: { analysis: ResumeAnalysis; answers: string[]; skippedQuestions: boolean[] };
+  };
+  assert.equal(manyQuestionsDraft.draft.analysis.questions.length, 4);
+  assert.deepEqual(manyQuestionsDraft.draft.skippedQuestions, [false, false, false, false]);
+
+  const answers = ['Использовал React для интерфейса продукта.', '', '', ''];
+  const auth = { Authorization: `Bearer ${manyQuestionsDraft.token}`, 'Content-Type': 'application/json' };
+  const invalidSubmit = await fetch(base + '/submit', {
+    method: 'POST',
+    headers: auth,
+    body: JSON.stringify({ answers }),
+  });
+  assert.equal(invalidSubmit.status, 422);
+
+  const skipState = [false, true, true, true];
+  const savedSkip = await fetch(base + '/draft', {
+    method: 'PATCH',
+    headers: auth,
+    body: JSON.stringify({ answers, skippedQuestions: skipState }),
+  });
+  assert.equal(savedSkip.status, 200);
+  const restoredDraft = await fetch(base + '/draft', { headers: { Authorization: `Bearer ${manyQuestionsDraft.token}` } });
+  assert.deepEqual((await restoredDraft.json() as { draft: { skippedQuestions: boolean[] } }).draft.skippedQuestions, skipState);
+  const submittedSkip = await fetch(base + '/submit', {
+    method: 'POST',
+    headers: auth,
+    body: JSON.stringify({ answers }),
+  });
+  assert.equal(submittedSkip.status, 201);
+  const submittedId = (await submittedSkip.json() as { receipt: { id: string } }).receipt.id;
+  const savedApplication = db.getApplication(submittedId);
+  assert.deepEqual(savedApplication?.answers, answers);
+  assert.equal(savedApplication?.evidence[0].source, 'answer');
+  assert.equal(savedApplication?.evidence[0].question, manyQuestionsDraft.draft.analysis.questions[0]);
+  assert.equal(savedApplication?.evidence[0].answer, answers[0]);
+  assert.equal(savedApplication?.evidence[1].answer, '');
 });

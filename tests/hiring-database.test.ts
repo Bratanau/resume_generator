@@ -97,6 +97,10 @@ test('persists hiring vacancies and applications across database reopen', async 
     assert.deepEqual(storedApplication, expectedApplication);
     assert.equal(secondOpen.getApplicationPhoto(application.id), profilePhoto);
     assert.equal(secondOpen.getResumePdfBase64(application.id), resumePdfBase64);
+    assert.equal(secondOpen.deleteVacancy(vacancy.id), true);
+    assert.equal(secondOpen.deleteVacancy(vacancy.id), false);
+    assert.equal(secondOpen.getVacancy(vacancy.id), undefined);
+    assert.deepEqual(secondOpen.listApplications(vacancy.id), []);
     secondOpen.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -204,6 +208,9 @@ test('stores one-time candidate invitations and consumes them atomically with a 
     assert.equal(database.saveDraft({ ...firstDraft, id: 'invite-draft-2', tokenHash: 'second-token-hash' }, codeHash), false);
     assert.equal(database.getDraft('first-token-hash', now.toISOString())?.id, 'invite-draft-1');
     assert.equal(database.getDraft('second-token-hash', now.toISOString()), undefined);
+    assert.equal(database.deleteVacancy(vacancy.id), true);
+    assert.equal(database.getDraft('first-token-hash', now.toISOString()), undefined);
+    assert.equal(database.getInvitation(codeHash, now.toISOString()), undefined);
     database.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });

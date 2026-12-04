@@ -3,6 +3,7 @@ import type { GitHubAnalysis } from './github-analysis.ts';
 
 export type StructuredRequirement = {
   sourceText: string;
+  normalizedText?: string;
   technology: string;
   minimumYears: number | null;
   question: string;
@@ -37,6 +38,10 @@ export type HiringEvidence = {
   criterion: string;
   status: 'confirmed' | 'not_confirmed';
   evidence: string;
+  source?: 'resume' | 'github' | 'answer';
+  sourceLabel?: string;
+  question?: string;
+  answer?: string;
 };
 
 export type HiringDecision = 'advance' | 'reject';
@@ -74,6 +79,8 @@ export type ResumeAnalysis = {
   summary: string;
   criteria: HiringEvidence[];
   questions: string[];
+  structuredRequirements?: StructuredRequirement[];
+  questionCriteriaIndices?: number[];
   assisted: boolean;
   githubAnalysis: GitHubAnalysis;
 };
@@ -88,6 +95,7 @@ export type DraftPayload = {
   consentAt: string;
   analysis: ResumeAnalysis;
   answers: string[];
+  skippedQuestions?: boolean[];
   candidateFeedback?: CandidateFeedback | null;
 };
 

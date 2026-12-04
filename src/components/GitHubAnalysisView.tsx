@@ -21,15 +21,13 @@ export function GitHubAnalysisView({ report }: { report: GitHubAnalysis }) {
 
   return <section className="github-analysis" aria-label="Анализ GitHub">
     <h3><Github size={16} /> Анализ публичных GitHub-проектов</h3>
-    {report.status === 'unavailable'
-      ? <p className="github-analysis-message">{report.message}</p>
-      : <>
-        {report.summary && <p className="github-analysis-summary">{report.summary}</p>}
-        {report.message && <p className="github-analysis-message">{report.message}</p>}
-        <div className="github-repositories">
-          {report.repositories.map(repository => <article className="github-repository" key={repository.url}>
+    {report.summary && <p className="github-analysis-summary">{report.summary}</p>}
+    {report.message && <p className="github-analysis-message">{report.message}</p>}
+    {!!report.repositories.length && <div className="github-repositories">
+      {report.repositories.map(repository => <article className="github-repository" key={repository.url}>
             <h4><a href={repository.url} target="_blank" rel="noreferrer">{repository.name} <ArrowUpRight size={12} /></a></h4>
             {repository.summary && <p>{repository.summary}</p>}
+            {repository.distinction && <p className="github-repository-distinction"><strong>Интересное решение:</strong> {repository.distinction}{repository.distinctionEvidence && <q>{repository.distinctionEvidence}</q>}</p>}
             <div className="github-repo-meta">
               {repository.languages?.map(language => <span key={language.name}>{language.name} · {language.share}%</span>)}
               {repository.stars > 0 && <span>{repository.stars} ★</span>}
@@ -50,9 +48,8 @@ export function GitHubAnalysisView({ report }: { report: GitHubAnalysis }) {
               <strong>Что уточнить у кандидата</strong>
               <ol>{repository.verificationQuestions?.map((question, index) => <li key={index}>{question}</li>)}</ol>
             </div>}
-          </article>)}
-        </div>
-        <p className="github-analysis-disclaimer">Отчёт основан на ограниченном наборе публичных файлов. Он не подтверждает авторство или фактический уровень навыка кандидата.</p>
-      </>}
+      </article>)}
+    </div>}
+    {report.status === 'analyzed' && <p className="github-analysis-disclaimer">Отчёт основан на ограниченном наборе публичных файлов. Он не подтверждает авторство или фактический уровень навыка кандидата.</p>}
   </section>;
 }

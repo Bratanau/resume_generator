@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { hhVacancyId, mapHHVacancy } from '../hh-vacancy.ts';
+import { fetchHHVacancy, hhVacancyId, mapHHVacancy } from '../hh-vacancy.ts';
 
 test('accepts public HH vacancy links only', () => {
   assert.equal(hhVacancyId('https://hh.ru/vacancy/123456789'), '123456789');
@@ -29,4 +29,57 @@ test('maps HH vacancy fields, skills, experience, salary and sections to editor 
   assert.deepEqual(vacancy.requiredCriteria, ['Опыт с ROS2', 'Работа с Linux', 'ROS2', 'Linux', 'Опыт работы: От 3 до 6 лет']);
   assert.deepEqual(vacancy.preferredCriteria, ['Gazebo']);
   assert(!vacancy.description.includes('alert'));
+});
+
+test('decodes quoted HH titles and preserves unknown entities instead of showing HTML references', () => {
+  const vacancy = mapHHVacancy({
+    name: 'Инструктор &quot;Центра беспилотных систем&quot; &#xD800;',
+    description: 'Требования: &unknown;',
+    key_skills: [],
+  });
+  assert.equal(vacancy.title, 'Инструктор "Центра беспилотных систем" �');
+  assert(vacancy.description.includes('&unknown;'));
+});
+
+test('sends an identifiable HH user agent and explains API access denial', async () => {
+  await assert.rejects(fetchHHVacancy('123456789', 'CVision/1.0 (developer@example.test)', async (input, init) => {
+    assert.equal(String(input), 'https://api.hh.ru/vacancies/123456789');
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('User-Agent'), 'CVision/1.0 (developer@example.test)');
+    assert.equal(headers.get('X-Api-Version'), '2');
+    return new Response('', { status: 403 });
+  }), /HH_USER_AGENT/u);
+});
+
+test('falls back to the public vacancy page when HH API is blocked', async () => {
+  const posting = {
+    '@context': 'https://schema.org',
+    '@type': 'JobPosting',
+    title: 'Инженер ROS',
+    description: '<h2>Требования:</h2><ul><li>Опыт с ROS2 не менее пяти лет</li></ul>',
+    hiringOrganization: { '@type': 'Organization', name: 'Робо-компания', url: 'https://company.example' },
+    jobLocation: { '@type': 'Place', address: { addressLocality: 'Москва' } },
+    employmentType: 'FULL_TIME',
+  };
+  let call = 0;
+  const value = await fetchHHVacancy('123456789', 'CVision/1.0 (developer@example.test)', async (input, init) => {
+    call++;
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('User-Agent'), 'CVision/1.0 (developer@example.test)');
+    if (call === 1) {
+      assert.equal(String(input), 'https://api.hh.ru/vacancies/123456789');
+      return new Response('', { status: 403 });
+    }
+    assert.equal(String(input), 'https://hh.ru/vacancy/123456789');
+    return new Response(`<script type="application/ld+json">${JSON.stringify(posting)}</script>`, {
+      status: 200,
+      headers: { 'Content-Type': 'text/html' },
+    });
+  });
+  const vacancy = mapHHVacancy(value);
+  assert.equal(call, 2);
+  assert.equal(vacancy.title, 'Инженер ROS');
+  assert.equal(vacancy.companyName, 'Робо-компания');
+  assert.equal(vacancy.location, 'Москва');
+  assert(vacancy.requiredCriteria.some(requirement => /ROS2/u.test(requirement)));
 });

@@ -1,11 +1,26 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, CheckCircle2, FileText, Lightbulb, LockKeyhole, MessageCircle, RefreshCw, ShieldCheck, Sparkles, Upload, X } from 'lucide-react';
-import type { CandidateFeedback, CandidateReceipt, HiringVacancy, ResumeAnalysis } from '../../hiring-types.ts';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, CheckCircle2, FileText, Lightbulb, LockKeyhole, MessageCircle, RefreshCw, ShieldCheck, SkipForward, Sparkles, Upload, X } from 'lucide-react';
+import type { CandidateFeedback, CandidateReceipt, HiringVacancy, ResumeAnalysis, StructuredRequirement } from '../../hiring-types.ts';
 import { hiringRequest, HttpError, type CandidateState, type PublicDraft, type Session } from '../hiring-client.ts';
 import { Brand, errorMessage, Feedback, Loading } from './HiringCommon.tsx';
 import { GitHubAnalysisView } from './GitHubAnalysisView.tsx';
 
 type ResumeFile = { name: string; base64?: string; text?: string };
+
+function vacancyBrief(description: string): string {
+  const compact = description.replace(/\s+/gu, ' ').trim();
+  if (compact.length <= 280) return compact;
+  const excerpt = compact.slice(0, 277);
+  const lastSpace = excerpt.lastIndexOf(' ');
+  return `${excerpt.slice(0, lastSpace > 180 ? lastSpace : 277).trimEnd()}…`;
+}
+
+function requirementLabel(requirement?: StructuredRequirement, fallback = ''): string {
+  if (!requirement) return fallback;
+  if (requirement.normalizedText) return requirement.normalizedText;
+  const technology = requirement.technology || fallback || requirement.sourceText;
+  return requirement.minimumYears === null ? technology : `${technology} · от ${requirement.minimumYears} лет`;
+}
 
 function readPdf(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -51,6 +66,9 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
   const [fileBusy, setFileBusy] = useState(false);
   const [updateNote, setUpdateNote] = useState('');
   const step = receipt ? 3 : draft ? 2 : 1;
+  const publicRequirements = vacancy?.structuredRequirements.length
+    ? vacancy.structuredRequirements.map(requirement => requirementLabel(requirement))
+    : vacancy?.requiredCriteria ?? [];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -69,8 +87,9 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
             setReceipt(state.receipt);
           } else {
             setDraft(state.draft);
-            const firstBlank = state.draft.answers.findIndex(answer => !answer);
-            setIndex(firstBlank < 0 ? Math.max(0, state.draft.answers.length - 1) : firstBlank);
+            const skipped = state.draft.skippedQuestions ?? state.draft.answers.map(() => false);
+            const firstPending = state.draft.answers.findIndex((answer, position) => !answer && !skipped[position]);
+            setIndex(firstPending < 0 ? Math.max(0, state.draft.answers.length - 1) : firstPending);
           }
         } catch (error) {
           if (controller.signal.aborted) return;
@@ -150,22 +169,20 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
     }
   }
 
-  async function answer(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!draft) return;
-    const answers = draft.answers.map(value => value.trim());
-    if (answers.length && !answers[index]) {
-      setError('Напишите ответ. Если подходящего опыта пока нет, укажите это.');
-      return;
-    }
+  async function saveAndContinue(answers: string[], skippedQuestions: boolean[]) {
     setError('');
     setBusy(true);
     try {
       if (index < answers.length - 1) {
-        await hiringRequest('/draft', { method: 'PATCH', token, body: { answers } });
+        await hiringRequest('/draft', { method: 'PATCH', token, body: { answers, skippedQuestions } });
+        setDraft(current => current && ({ ...current, answers, skippedQuestions }));
         setIndex(index + 1);
       } else {
-        const { receipt } = await hiringRequest<{ receipt: CandidateReceipt }>('/submit', { method: 'POST', token, body: { answers } });
+        const { receipt } = await hiringRequest<{ receipt: CandidateReceipt }>('/submit', {
+          method: 'POST',
+          token,
+          body: { answers, skippedQuestions },
+        });
         setReceipt(receipt);
         setDraft(null);
       }
@@ -174,6 +191,27 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
     } finally {
       setBusy(false);
     }
+  }
+
+  async function answer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft) return;
+    const answers = draft.answers.map(value => value.trim());
+    const skippedQuestions = [...(draft.skippedQuestions ?? draft.answers.map(() => false))];
+    if (answers.length && !answers[index] && !skippedQuestions[index]) {
+      setError('Введите ответ или пропустите вопрос.');
+      return;
+    }
+    await saveAndContinue(answers, skippedQuestions);
+  }
+
+  async function skipQuestion() {
+    if (!draft) return;
+    const answers = draft.answers.map(value => value.trim());
+    const skippedQuestions = [...(draft.skippedQuestions ?? draft.answers.map(() => false))];
+    answers[index] = '';
+    skippedQuestions[index] = true;
+    await saveAndContinue(answers, skippedQuestions);
   }
 
   async function refreshReceipt() {
@@ -206,11 +244,24 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
       {loading ? <Loading label="Загружаем вакансию…" /> : !vacancy ? <section className="unavailable-card"><h1>Вакансия недоступна</h1><p>{error}</p></section> : <>
         <div className="job-intro">
           <span className="job-company"><i /> {vacancy.companyWebsite ? <a href={vacancy.companyWebsite} target="_blank" rel="noreferrer">{vacancy.companyName} <ArrowUpRight size={12} /></a> : vacancy.companyName}</span>
-          <h1>{vacancy.title}</h1><p>{vacancy.description}</p>
+          <h1>{vacancy.title}</h1>
           <div className="job-vacancy-meta">{[vacancy.location, vacancy.employmentType, vacancy.salaryRange].filter(Boolean).map((value, position) => <span key={position}>{value}</span>)}</div>
-          <div className="public-criteria"><span>ЧТО ВАЖНО ДЛЯ ЭТОЙ РОЛИ</span><div>{vacancy.requiredCriteria.map(criterion => <span key={criterion}><Check size={12} />{criterion}</span>)}</div>
-            {!!vacancy.preferredCriteria.length && <p><strong>Будет плюсом</strong> · {vacancy.preferredCriteria.join(' · ')}</p>}
-          </div>
+          <section className="job-summary-card">
+            <div className="job-summary-heading"><FileText size={17} /><h2>Коротко о вакансии</h2></div>
+            <p>{vacancyBrief(vacancy.description)}</p>
+            <details className="job-full-description">
+              <summary>Читать полное описание</summary>
+              <div>{vacancy.description}</div>
+            </details>
+          </section>
+          <section className="public-criteria">
+            <div className="public-criteria-heading"><div><span>ЧТО ВАЖНО ДЛЯ ЭТОЙ РОЛИ</span><p>Ключевые навыки и опыт</p></div></div>
+            <div className="public-requirements">{publicRequirements.map((requirement, index) => <span key={`${requirement}-${index}`}><Check size={12} />{requirement}</span>)}</div>
+            {!!vacancy.preferredCriteria.length && <div className="public-preferred">
+              <strong>Будет плюсом</strong>
+              {vacancy.preferredCriteria.map((criterion, index) => <span key={`${criterion}-${index}`}>{criterion}</span>)}
+            </div>}
+          </section>
         </div>
         {session.demoMode && <p className="workspace-demo">Демонстрационная вакансия · используйте вымышленные данные</p>}
         {!vacancy.acceptingApplications && !receipt ? <section className="candidate-card">
@@ -226,7 +277,7 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
               <p>{receipt.decision ? receipt.explanation : 'Резюме и ответы доступны работодателю. Когда HR примет решение, оно появится на этой странице.'}</p>
             </div>
             <Feedback error={error} />
-            <CandidateFeedbackCard token={token} initialFeedback={receipt.candidateFeedback ?? null} />
+            <CandidateFeedbackCard token={token} initialFeedback={receipt.candidateFeedback ?? null} aiEnabled={session.githubAnalysisEnabled} />
             <button type="button" className="button button-outline" onClick={() => void refreshReceipt()} disabled={busy}><RefreshCw className={busy ? 'spin' : ''} size={15} /> Обновить статус</button>
             {updateNote && <p className="receipt-notice" role="status">{updateNote}</p>}
           </section> : draft ? <form className="candidate-card questions-card" onSubmit={answer}>
@@ -235,25 +286,41 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
               <h2>{draft.answers.length ? 'Расскажите о своём опыте' : 'Проверьте перед отправкой'}</h2>
               <p>{draft.analysis.assisted
                 ? draft.analysis.summary || 'Ответы помогут работодателю оценить опыт по требованиям вакансии.'
-                : 'Доступны стандартные вопросы по требованиям вакансии. Ответы прочитает работодатель.'}</p>
+                : 'ИИ-анализ сейчас недоступен. Ниже — уточняющие вопросы по требованиям вакансии; ответы прочитает работодатель.'}</p>
             </div>
-            <RequirementEvidence criteria={draft.analysis.criteria} questionCount={draft.analysis.questions.length} />
-            <CandidateFeedbackCard token={token} initialFeedback={draft.candidateFeedback ?? null} />
+            <RequirementEvidence
+              criteria={draft.analysis.criteria}
+              questions={draft.analysis.questions}
+              structuredRequirements={draft.analysis.structuredRequirements ?? vacancy.structuredRequirements}
+              questionCriteriaIndices={draft.analysis.questionCriteriaIndices}
+            />
+            <CandidateFeedbackCard token={token} initialFeedback={draft.candidateFeedback ?? null} aiEnabled={session.githubAnalysisEnabled} />
             <GitHubAnalysisView report={draft.analysis.githubAnalysis} />
             {draft.answers.length ? <div className="chat-thread">
               {draft.analysis.questions.slice(0, index).map((question, position) => <div className="chat-turn" key={position}>
-                <div className="chat-question"><p>{question}</p></div><div className="chat-answer"><p>{draft.answers[position]}</p></div>
+                <div className="chat-question"><p>{question}</p></div>
+                {draft.answers[position]
+                  ? <div className="chat-answer"><p>{draft.answers[position]}</p></div>
+                  : <div className="chat-skipped">Вопрос пропущен</div>}
               </div>)}
               <div className="chat-question current-question"><span>ВОПРОС {index + 1} ИЗ {draft.answers.length}</span><p>{draft.analysis.questions[index]}</p></div>
-              <label className="question-input">Ваш ответ<textarea required maxLength={2000} rows={4} value={draft.answers[index]} onChange={event => {
+              <label className="question-input">Ваш ответ<textarea required={!(draft.skippedQuestions ?? [])[index]} maxLength={2000} rows={4} value={draft.answers[index]} onChange={event => {
                 const value = event.target.value;
-                setDraft(current => current && ({ ...current, answers: current.answers.map((answer, position) => position === index ? value : answer) }));
+                setDraft(current => current && ({
+                  ...current,
+                  answers: current.answers.map((answer, position) => position === index ? value : answer),
+                  skippedQuestions: (current.skippedQuestions ?? current.answers.map(() => false))
+                    .map((skipped, position) => position === index ? false : skipped),
+                }));
               }} /></label>
             </div> : <div className="no-questions"><CheckCircle2 size={18} /> Резюме готово к отправке работодателю.</div>}
             <Feedback error={error} />
             <div className="question-footer">
               <button type="button" className="text-button" disabled={busy} onClick={() => index ? setIndex(index - 1) : startOver()}><ArrowLeft size={15} />{index ? 'Предыдущий вопрос' : 'Начать заново'}</button>
-              <button type="submit" className="button button-primary candidate-submit" disabled={busy}>{busy ? 'Сохраняем…' : index < draft.answers.length - 1 ? 'Далее' : 'Отправить отклик'} <ArrowRight size={15} /></button>
+              <div className="question-actions">
+                {!!draft.answers.length && <button type="button" className="button button-outline" disabled={busy} onClick={() => void skipQuestion()}><SkipForward size={15} />Пропустить вопрос</button>}
+                <button type="submit" className="button button-primary candidate-submit" disabled={busy}>{busy ? 'Сохраняем…' : index < draft.answers.length - 1 ? 'Далее' : 'Отправить отклик'} <ArrowRight size={15} /></button>
+              </div>
             </div>
           </form> : <form className="candidate-card" onSubmit={analyze}>
             <div className="card-title"><h2>Откликнуться на вакансию</h2><p>Загрузите резюме и при необходимости уточните опыт по требованиям.</p></div>
@@ -269,10 +336,10 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
             <label className="consent-row">
               <input type="checkbox" required checked={consent} onChange={event => setConsent(event.target.checked)} />
               <span className="custom-checkbox"><Check size={11} /></span>
-              <span>Согласен на обработку отклика и передачу материалов работодателю. {session.demoMode
+              <span>Согласен на обработку отклика и передачу материалов работодателю. {!session.githubAnalysisEnabled || session.demoMode
                 ? session.githubAnalysisEnabled
                   ? 'Для проверки демо используйте вымышленные данные: текст резюме и ответы, а также найденные публичные GitHub-файлы могут передаваться YandexGPT. Работодатель увидит загруженный PDF и извлечённую фотографию, если она есть. Приватные проекты не сканируются.'
-                  : 'В демо внешняя AI-обработка и сканирование GitHub выключены, пока не настроены ключи YandexGPT.'
+                  : 'AI-анализ резюме, GitHub и предварительная обратная связь отключены, пока на сервере не настроен YandexGPT.'
                 : 'Текст резюме и ответы могут передаваться YandexGPT. При наличии GitHub-ссылок будут прочитаны публичные файлы репозиториев и переданы YandexGPT для анализа. Работодатель получит исходный PDF и извлечённую фотографию, если они есть. Приватные проекты не сканируются.'}</span>
             </label>
             <Feedback error={error} />
@@ -290,30 +357,42 @@ export function CandidateApplication({ vacancyId, invitationCode = '', session }
   </div>;
 }
 
-function RequirementEvidence({ criteria, questionCount }: {
+function RequirementEvidence({ criteria, questions, structuredRequirements, questionCriteriaIndices }: {
   criteria: ResumeAnalysis['criteria'];
-  questionCount: number;
+  questions: string[];
+  structuredRequirements?: StructuredRequirement[];
+  questionCriteriaIndices?: number[];
 }) {
-  if (!criteria.length) return null;
+  const rows = criteria.flatMap((criterion, index) => {
+    const questionIndex = questionCriteriaIndices
+      ? questionCriteriaIndices.indexOf(index)
+      : criteria.slice(0, index).filter(item => item.status !== 'confirmed').length;
+    return [{ criterion, index, questionIndex }];
+  });
+  if (!rows.length) return null;
   return <section className="criteria-review" aria-label="Сопоставление резюме с требованиями">
-    {criteria.map((criterion, index) => {
+    {rows.map(({ criterion, index, questionIndex }) => {
       const confirmed = criterion.status === 'confirmed';
       return <div className="criterion-review" key={criterion.criterion}>
         <span className={`criterion-indicator ${confirmed ? 'criterion-confirmed' : 'criterion-question'}`}>
           {confirmed ? <Check size={13} /> : <MessageCircle size={13} />}
         </span>
-        <span><strong>{criterion.criterion}</strong><small>{confirmed
-          ? `Уже подтверждено в резюме: «${criterion.evidence}»`
-          : index < questionCount ? 'Уточним коротким вопросом ниже.'
-            : 'По этому пункту HR проверит информацию в материалах отклика.'}</small></span>
+        <span><strong>{requirementLabel(structuredRequirements?.[index], criterion.criterion)}</strong><small>{confirmed
+          ? `${criterion.source === 'github'
+            ? `Подтверждён технический сигнал GitHub${criterion.sourceLabel ? ` · ${criterion.sourceLabel}` : ''}`
+            : criterion.source === 'answer' ? 'Подтверждено ответом кандидата' : 'Подтверждено в резюме'}${criterion.evidence ? `: «${criterion.evidence}»` : ''}`
+          : questions[questionIndex]
+            ? `Нужно уточнить: ${questions[questionIndex]}`
+            : 'Подтверждение в резюме и GitHub не найдено.'}</small></span>
       </div>;
     })}
   </section>;
 }
 
-function CandidateFeedbackCard({ token, initialFeedback }: {
+function CandidateFeedbackCard({ token, initialFeedback, aiEnabled }: {
   token: string;
   initialFeedback: CandidateFeedback | null;
+  aiEnabled: boolean;
 }) {
   const [feedback, setFeedback] = useState(initialFeedback);
   const [busy, setBusy] = useState(false);
@@ -342,7 +421,8 @@ function CandidateFeedbackCard({ token, initialFeedback }: {
       <h3>Обратная связь до ответа HR</h3>
       <p>Рекомендации по резюме и опыту — это не решение о найме.</p>
     </div></div>
-    {!feedback ? <button type="button" className="button button-outline" onClick={() => void getFeedback()} disabled={busy}>
+    {!feedback && !aiEnabled ? <p className="candidate-feedback-unavailable" role="status">Обратная связь появится после подключения YandexGPT на сервере.</p>
+      : !feedback ? <button type="button" className="button button-outline" onClick={() => void getFeedback()} disabled={busy}>
       <Sparkles size={15} /> {busy ? 'Готовим рекомендации…' : 'Получить обратную связь'}
     </button> : <div className="candidate-feedback-content">
       <p>{feedback.summary}</p>
